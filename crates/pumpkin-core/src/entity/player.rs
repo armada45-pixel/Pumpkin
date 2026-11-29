@@ -609,6 +609,8 @@ pub struct Player {
     pub respawn_point: std::sync::Mutex<Option<RespawnPoint>>,
     /// The player's last death location (vanilla `ServerPlayer.lastDeathLocation`).
     pub last_death_location: std::sync::Mutex<Option<(ResourceLocation, BlockPos)>>,
+    /// A plugin kept the inventory at the last death (`PlayerDeathEvent::keep_inventory`): the respawn keeps it too.
+    pub keep_inventory_on_respawn: AtomicBool,
     /// The player's sleep status
     pub sleeping_since: AtomicCell<Option<u8>>,
     /// Head position of the bed the player is currently sleeping in.
@@ -991,6 +993,7 @@ impl Player {
             // TODO: Send the CPlayerSpawnPosition packet when the client connects with proper values
             respawn_point: std::sync::Mutex::new(None),
             last_death_location: std::sync::Mutex::new(None),
+            keep_inventory_on_respawn: AtomicBool::new(false),
             sleeping_since: AtomicCell::new(None),
             sleeping_bed_pos: AtomicCell::new(None),
             sleeping_ignored: AtomicBool::new(false),
@@ -4736,7 +4739,8 @@ impl Player {
         let Some(server) = self.world().server.upgrade() else {
             return;
         };
-        if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id) {
+        let player_arc = self.world().get_player_by_uuid(self.gameprofile.id);
+        if let Some(player_arc) = player_arc.clone() {
             let mut event = PlayerTeleportEvent {
                 player: player_arc,
                 from: self.living_entity.entity.pos.load(),
@@ -4755,6 +4759,12 @@ impl Player {
         self.living_entity.entity.set_pos(position);
         let entity = &self.living_entity.entity;
         entity.set_rotation(yaw, pitch);
+        // Send the chunks around the new position now, as vanilla's chunk map does: a client standing in a chunk
+        // it does not have sends no moves, so waiting for its next move left the map frozen (teleport into an
+        // unloaded chunk, 30 Nov).
+        if let Some(player_arc) = &player_arc {
+            crate::world::chunker::update_position(player_arc);
+        }
         // Moves are ignored until the client confirms, for both editions
         *self
             .awaiting_teleport
@@ -5475,7 +5485,9 @@ impl Player {
         );
     }
 
-    pub fn handle_killed(&self, death_msg: &TextComponent) {
+    /// `plugin_keep_inventory`: a plugin set `keep_inventory` on the `PlayerDeathEvent` (Bukkit `setKeepInventory`),
+    /// which keeps items and experience like the `keepInventory` game rule.
+    pub fn handle_killed(&self, death_msg: &TextComponent, plugin_keep_inventory: bool) {
         self.release_shoulders();
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerKilled,
@@ -5492,7 +5504,10 @@ impl Player {
             BlockPos::floored_v(self.position()),
         ));
 
-        let keep_inventory = { self.world().level_info.load().game_rules.keep_inventory };
+        let keep_inventory =
+            plugin_keep_inventory || self.world().level_info.load().game_rules.keep_inventory;
+        self.keep_inventory_on_respawn
+            .store(plugin_keep_inventory, std::sync::atomic::Ordering::Relaxed);
 
         if !keep_inventory {
             let mut main_inv = self

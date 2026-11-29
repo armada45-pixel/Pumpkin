@@ -4490,7 +4490,10 @@ impl World {
 
         player.hunger_manager.restart();
 
-        if !keep_inventory {
+        let kept_by_plugin = player
+            .keep_inventory_on_respawn
+            .swap(false, std::sync::atomic::Ordering::Relaxed);
+        if !keep_inventory && !kept_by_plugin {
             player.set_experience(0, 0.0, 0);
             player.inventory.clear();
         }

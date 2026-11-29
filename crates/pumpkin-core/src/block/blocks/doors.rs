@@ -313,8 +313,24 @@ impl BlockBehaviour for DoorBlock {
             return;
         }
 
-        let powered = block_receives_redstone_power(args.world, args.position)
+        let mut powered = block_receives_redstone_power(args.world, args.position)
             || block_receives_redstone_power(args.world, &other_pos);
+
+        // Paper fires BlockRedstoneEvent on the door when its power turns on or off, and uses the new current a
+        // plugin sets (DoorsReloaded opens the other door of a double door from it).
+        if door_props.powered != powered
+            && let Some(server) = args.world.server.upgrade()
+        {
+            let mut event = crate::plugin::block::block_redstone::BlockRedstoneEvent::new(
+                args.world.clone(),
+                block_state.id,
+                *args.position,
+                if door_props.powered { 15 } else { 0 },
+                if powered { 15 } else { 0 },
+            );
+            server.plugin_manager.fire_blocking(&server, &mut event);
+            powered = event.new_current > 0;
+        }
 
         if door_props.powered != powered {
             let sound_half = if door_props.open {
