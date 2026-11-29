@@ -929,9 +929,41 @@ impl TextComponentBase {
 fn nbt_compound_to_json(compound: &pumpkin_nbt::NbtCompound) -> serde_json::Value {
     let mut map = serde_json::Map::new();
     for (k, v) in &compound.child_tags {
-        map.insert(k.to_string(), nbt_tag_to_json(v));
+        // NBT has no booleans: style flags are bytes (`italic: 0b`), which serde rejects for a bool
+        // field, and the whole text component then became empty (plugin item names).
+        const FLAGS: [&str; 6] = ["bold", "italic", "underlined", "strikethrough", "obfuscated", "interpret"];
+        let value = match v {
+            pumpkin_nbt::tag::NbtTag::Byte(b) if FLAGS.contains(&&**k) => serde_json::Value::Bool(*b != 0),
+            // legacy text (`§a..`) converted by Paper puts plain strings in `extra`
+            pumpkin_nbt::tag::NbtTag::List(list) if &**k == "extra" => serde_json::Value::Array(
+                list.iter()
+                    .map(|t| match t {
+                        pumpkin_nbt::tag::NbtTag::String(s) => serde_json::json!({ "text": s.to_string() }),
+                        _ => nbt_tag_to_json(t),
+                    })
+                    .collect(),
+            ),
+            _ => nbt_tag_to_json(v),
+        };
+        map.insert(k.to_string(), value);
     }
     serde_json::Value::Object(map)
+}
+
+/// The text of a JSON text component without its style: `text` and `extra`, depth first.
+fn json_plain_text(json: &serde_json::Value) -> String {
+    match json {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Array(parts) => parts.iter().map(json_plain_text).collect(),
+        serde_json::Value::Object(map) => {
+            let mut out = map.get("text").map(json_plain_text).unwrap_or_default();
+            if let Some(extra) = map.get("extra") {
+                out.push_str(&json_plain_text(extra));
+            }
+            out
+        }
+        _ => String::new(),
+    }
 }
 
 fn nbt_tag_to_json(tag: &pumpkin_nbt::tag::NbtTag) -> serde_json::Value {
@@ -1355,7 +1387,9 @@ impl TextComponent {
     /// Parses a text component from its NBT representation
     #[must_use]
     pub fn from_nbt(tag: &pumpkin_nbt::tag::NbtTag) -> Self {
-        serde_json::from_value(nbt_tag_to_json(tag)).unwrap_or_else(|_| Self::empty())
+        let json = nbt_tag_to_json(tag);
+        // a shape serde does not take still keeps its text (it became an empty name before)
+        serde_json::from_value(json.clone()).unwrap_or_else(|_| Self::text(json_plain_text(&json)))
     }
 
     /// Creates a new text component with plain text content.

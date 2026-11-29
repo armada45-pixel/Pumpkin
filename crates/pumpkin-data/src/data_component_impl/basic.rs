@@ -112,9 +112,16 @@ pub struct CustomNameImpl {
 }
 impl CustomNameImpl {
     pub fn read_data(data: &NbtTag) -> Option<Self> {
-        data.extract_string().map(|name| Self {
-            name: TextComponent::text(name.to_string()),
-        })
+        read_text(data).map(|name| Self { name })
+    }
+}
+/// A text component in item NBT: a string for plain text, a compound (or list) for styled text
+/// (`{text: "Cow", color: "yellow"}`), as Paper and vanilla write it since 1.21.5.
+fn read_text(data: &NbtTag) -> Option<TextComponent> {
+    match data {
+        NbtTag::String(text) => Some(TextComponent::text(text.to_string())),
+        NbtTag::Compound(_) | NbtTag::List(_) => Some(TextComponent::from_nbt(data)),
+        _ => None,
     }
 }
 impl DataComponentImpl for CustomNameImpl {
@@ -192,8 +199,7 @@ impl LoreImpl {
         Some(Self {
             lines: lines
                 .iter()
-                .filter_map(NbtTag::extract_string)
-                .map(|line| TextComponent::text(line.to_owned()))
+                .filter_map(read_text)
                 .collect(),
         })
     }

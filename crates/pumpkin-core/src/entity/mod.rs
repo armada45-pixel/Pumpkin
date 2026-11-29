@@ -1609,6 +1609,9 @@ pub struct Entity {
     pub last_sent_velocity: AtomicCell<Vector3<f64>>,
     /// Persistent custom data container for plugins
     pub custom_data: std::sync::Mutex<NbtCompound>,
+    /// False when a plugin marked the entity non-persistent (Bukkit `setPersistent(false)`): it is not written to
+    /// the world save, so it is gone after a chunk unload or a restart.
+    pub persistent: AtomicBool,
 }
 
 /// Entity bounds that keep the world's spatial queries current when written.
@@ -1872,6 +1875,7 @@ impl Entity {
             last_sent_pos: AtomicCell::new(position),
             last_sent_velocity: AtomicCell::new(Vector3::default()),
             custom_data: std::sync::Mutex::new(NbtCompound::new()),
+            persistent: AtomicBool::new(true),
         }
     }
 

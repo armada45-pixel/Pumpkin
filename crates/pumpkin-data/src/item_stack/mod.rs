@@ -856,18 +856,27 @@ impl ItemStack {
         // Create the item stack
         let mut item_stack = Self::new(count, item);
 
-        // Process any additional data in the components compound
+        // Process any additional data in the components compound. A component that cannot be read
+        // is skipped: dropping the whole stack for it lost everything else (a plugin's styled name
+        // took a player head's skin with it).
         if let Some(tag) = compound.get_compound("components") {
             for (name, data) in &tag.child_tags {
                 if let Some(name) = name.strip_prefix("!") {
-                    let id = DataComponent::try_from_name(name)?;
+                    let Some(id) = DataComponent::try_from_name(name) else {
+                        continue;
+                    };
                     if id.is_persistent() {
                         item_stack.patch.push((id, None));
                     }
                 } else {
-                    let id = DataComponent::try_from_name(name)?;
-                    if id.is_persistent() {
-                        item_stack.patch.push((id, Some(read_data(id, data)?)));
+                    let Some(id) = DataComponent::try_from_name(name) else {
+                        continue;
+                    };
+                    if !id.is_persistent() {
+                        continue;
+                    }
+                    if let Some(value) = read_data(id, data) {
+                        item_stack.patch.push((id, Some(value)));
                     }
                 }
             }
@@ -893,7 +902,7 @@ mod tests {
     use crate::data_component::DataComponent;
     use crate::data_component_impl::{
         CustomDataImpl, CustomNameImpl, DataComponentImpl, EnchantmentsImpl, ItemNameImpl,
-        LoreImpl, MapDecorationsImpl, UnbreakableImpl,
+        LoreImpl, MapDecorationsImpl, ProfileImpl, UnbreakableImpl,
     };
     use pumpkin_nbt::Nbt;
     use pumpkin_nbt::deserializer::NbtReadHelperJava;
@@ -1634,5 +1643,60 @@ mod tests {
         let loaded = ItemStack::read_item_stack(&compound).expect("failed to load item stack");
         assert_eq!(loaded.patch.len(), 1);
         assert_eq!(loaded.patch[0].0, DataComponent::Damage);
+    }
+
+    // A plugin head (ClickMobs) has a styled name and lore (text compounds) next to its skin profile;
+    // the whole stack used to fail to load and the head came back as a plain Steve head.
+    #[test]
+    fn styled_name_and_lore_keep_the_rest_of_the_stack() {
+        // as Paper writes it: style flags are bytes, the text sits in `extra`
+        let styled = |text: &str| {
+            let mut inner = NbtCompound::new();
+            inner.put_string("text", text.to_string());
+            inner.put_string("color", "yellow".to_string());
+            inner.put("italic", NbtTag::Byte(0));
+            let mut c = NbtCompound::new();
+            c.put_string("text", String::new());
+            c.put_list("extra", vec![NbtTag::Compound(inner)]);
+            NbtTag::Compound(c)
+        };
+        let mut property = NbtCompound::new();
+        property.put_string("name", "textures".to_string());
+        property.put_string("value", "e30=".to_string());
+        let mut profile = NbtCompound::new();
+        profile.put_list("properties", vec![NbtTag::Compound(property)]);
+        let mut components = NbtCompound::new();
+        components.put("minecraft:custom_name", styled("Cow"));
+        components.put_list("minecraft:lore", vec![styled("Right-click to place")]);
+        components.put_compound("minecraft:profile", profile);
+        components.put_string("minecraft:not_a_component", "x".to_string());
+        let mut compound = NbtCompound::new();
+        compound.put_string("id", "minecraft:player_head".to_string());
+        compound.put_int("count", 1);
+        compound.put_compound("components", components);
+
+        let loaded = ItemStack::read_item_stack(&compound).expect("the head must load");
+        let profile = loaded.get_data_component::<ProfileImpl>().expect("profile kept");
+        assert_eq!(profile.properties[0].value, "e30=");
+        let name = loaded.get_data_component::<CustomNameImpl>().expect("name kept");
+        assert!(format!("{:?}", name.name).contains("Cow"), "styled name lost its text: {:?}", name.name);
+        assert_eq!(loaded.get_data_component::<LoreImpl>().map(|l| l.lines.len()), Some(1));
+    }
+
+    // Legacy names (`§atool_name`) as Paper stores them: plain strings in `extra` (CommandGUI's tool).
+    #[test]
+    fn legacy_name_with_string_extra_keeps_its_text() {
+        let mut name = NbtCompound::new();
+        name.put_string("text", String::new());
+        name.put_list("extra", vec![NbtTag::String("tool_name".into())]);
+        let mut components = NbtCompound::new();
+        components.put("minecraft:custom_name", NbtTag::Compound(name));
+        let mut compound = NbtCompound::new();
+        compound.put_string("id", "minecraft:knowledge_book".to_string());
+        compound.put_int("count", 1);
+        compound.put_compound("components", components);
+        let loaded = ItemStack::read_item_stack(&compound).expect("loads");
+        let name = loaded.get_data_component::<CustomNameImpl>().expect("name kept");
+        assert!(format!("{:?}", name.name).contains("tool_name"), "{:?}", name.name);
     }
 }

@@ -682,7 +682,10 @@ impl World {
         let mut groups: FxHashMap<Vector2<i32>, Vec<NbtCompound>> = FxHashMap::default();
         for entity in entities {
             let base_entity = entity.get_entity();
-            if base_entity.is_removed() || is_saved_as_passenger(entity.as_ref()) {
+            if base_entity.is_removed()
+                || !base_entity.persistent.load(Relaxed)
+                || is_saved_as_passenger(entity.as_ref())
+            {
                 continue;
             }
             let mut nbt = NbtCompound::new();
