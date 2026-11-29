@@ -2668,8 +2668,15 @@ impl World {
             spawn_list,
             is_thundering,
         );
+        // Plugins (StackMob, WorldGuard mob-spawning flags) see natural spawns through CreatureSpawnEvent, as on Paper.
         for entity in entities {
-            self.spawn_entity_non_save(entity);
+            if self.fire_creature_spawn(
+                entity.as_ref(),
+                crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Natural,
+                None,
+            ) {
+                self.spawn_entity_non_save(entity);
+            }
         }
     }
 
@@ -5311,9 +5318,23 @@ impl World {
         reason: crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason,
         player: Option<Arc<Player>>,
     ) -> bool {
+        self.fire_creature_spawn(entity.as_ref(), reason, player) && self.spawn_entity(entity)
+    }
+
+    /// Fires [`CreatureSpawnEvent`] for an entity about to be added; `false` if a plugin cancelled it. Natural spawns
+    /// call this alone: they stay out of `spawn_entity` (no `EntitySpawnEvent`, not saved), as before.
+    ///
+    /// [`CreatureSpawnEvent`]: crate::plugin::api::events::entity::creature_spawn::CreatureSpawnEvent
+    pub fn fire_creature_spawn(
+        self: &Arc<Self>,
+        entity: &dyn EntityBase,
+        reason: crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason,
+        player: Option<Arc<Player>>,
+    ) -> bool {
         let base = entity.get_entity();
         let mut event = crate::plugin::api::events::entity::creature_spawn::CreatureSpawnEvent::new(
             base.entity_id,
+            base.entity_uuid,
             base.entity_type.resource_name.to_string(),
             base.pos.load(),
             self.clone(),
@@ -5323,10 +5344,7 @@ impl World {
         if let Some(server) = self.server.upgrade() {
             server.plugin_manager.fire_blocking(&server, &mut event);
         }
-        if event.cancelled {
-            return false;
-        }
-        self.spawn_entity(entity)
+        !event.cancelled
     }
 
     #[expect(clippy::needless_pass_by_value)]

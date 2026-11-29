@@ -11,6 +11,9 @@ pub struct CreatureSpawnEvent {
     /// The ID of the spawned creature.
     pub entity_id: i32,
 
+    /// The UUID of the spawned creature: it is not in the world yet, so plugins cannot look it up by ID.
+    pub entity_uuid: uuid::Uuid,
+
     /// The registry name of the entity type.
     pub entity_type: String,
 
@@ -35,6 +38,12 @@ pub enum CreatureSpawnReason {
     /// A dispenser dispensed a spawn egg.
     DispenseEgg,
     Bucket,
+    /// The natural spawner put the mob in a loaded chunk.
+    Natural,
+    /// A mob spawner block.
+    Spawner,
+    /// Two animals bred.
+    Breeding,
 }
 
 impl CreatureSpawnReason {
@@ -44,6 +53,9 @@ impl CreatureSpawnReason {
             Self::SpawnerEgg => "spawner_egg",
             Self::DispenseEgg => "dispense_egg",
             Self::Bucket => "bucket",
+            Self::Natural => "natural",
+            Self::Spawner => "spawner",
+            Self::Breeding => "breeding",
         }
     }
 }
@@ -52,6 +64,7 @@ impl CreatureSpawnEvent {
     #[must_use]
     pub fn new(
         entity_id: i32,
+        entity_uuid: uuid::Uuid,
         entity_type: String,
         position: Vector3<f64>,
         world: Arc<World>,
@@ -60,6 +73,7 @@ impl CreatureSpawnEvent {
     ) -> Self {
         Self {
             entity_id,
+            entity_uuid,
             entity_type,
             position,
             world,

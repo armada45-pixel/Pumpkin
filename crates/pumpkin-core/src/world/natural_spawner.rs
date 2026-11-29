@@ -709,6 +709,8 @@ pub fn spawn_mobs_for_chunk_generation(
                             crate::entity::mob::spawn::EntitySpawnReason::ChunkGeneration,
                             group_data,
                         );
+                        // shortcut: no CreatureSpawnEvent here, this runs on chunk generation threads and the plugin
+                        // bridge would block them; fire it once events can be queued to the tick thread
                         world.spawn_entity_non_save(entity);
                         success = true;
                     }

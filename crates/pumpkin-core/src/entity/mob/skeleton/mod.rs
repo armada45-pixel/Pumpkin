@@ -93,6 +93,36 @@ impl SkeletonEntityBase {
     }
 }
 
+impl SkeletonEntityBase {
+    /// Vanilla `AbstractSkeleton.finalizeSpawn`: loot pickup chance, the default equipment (armor by difficulty and
+    /// the bow; a wither skeleton only a stone sword) and its enchantments. Nothing called this, so naturally spawned
+    /// skeletons had empty hands (summoned ones only got a bow from PatchBukkit's Paper mirror).
+    pub fn finalize_skeleton_spawn(
+        &self,
+        world: &Arc<World>,
+        group_data: Option<crate::entity::mob::spawn::SpawnGroupData>,
+        wither: bool,
+    ) -> Option<crate::entity::mob::spawn::SpawnGroupData> {
+        let group_data = self.default_finalize_spawn(world, group_data);
+        let living = &self.mob_entity.living_entity;
+        let difficulty = RegionalDifficulty::at(world, living.entity.pos.load());
+        if wither {
+            living
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .put(
+                    &EquipmentSlot::MAIN_HAND,
+                    ItemStack::new(1, &Item::STONE_SWORD),
+                );
+        } else {
+            self.populate_default_equipment_slots(world, &difficulty);
+        }
+        self.populate_default_equipment_enchantments(&difficulty);
+        group_data
+    }
+}
+
 pub fn wants_to_pick_up<M: Mob + ?Sized>(mob: &M, stack: &ItemStack) -> bool {
     !stack
         .item

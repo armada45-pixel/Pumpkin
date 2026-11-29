@@ -153,7 +153,11 @@ impl BreedGoal {
         mate.set_breeding_cooldown(6000);
 
         if let Some(baby) = baby {
-            world_full.spawn_entity(baby);
+            world_full.spawn_creature(
+                baby,
+                crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Breeding,
+                None,
+            );
         } else if let Some(animal) = animal {
             animal.on_bred_without_offspring(brain);
         }

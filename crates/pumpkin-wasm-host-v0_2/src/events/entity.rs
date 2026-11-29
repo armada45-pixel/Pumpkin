@@ -725,6 +725,7 @@ impl ToFromWasmEvent for CreatureSpawnEvent {
         match event {
             Event::CreatureSpawnEvent(data) => Self {
                 entity_id: data.entity_id,
+                entity_uuid: Default::default(), // not in the WIT record
                 entity_type: data.entity_type,
                 position: from_wasm_position(data.position),
                 world: consume_world(state, &data.target_world),

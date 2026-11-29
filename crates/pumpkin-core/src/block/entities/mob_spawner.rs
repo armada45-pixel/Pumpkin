@@ -206,7 +206,15 @@ impl BlockEntity for MobSpawnerBlockEntity {
                     crate::entity::mob::spawn::EntitySpawnReason::Spawner,
                     None,
                 );
-                world.spawn_entity(entity);
+                // StackMob stacks spawner mobs from CreatureSpawnEvent(SPAWNER), as on Paper
+                if !world.spawn_creature(
+                    entity,
+                    crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Spawner,
+                    None,
+                ) {
+                    cancelled_any = true;
+                    continue;
+                }
                 world.sync_world_event(WorldEvent::ParticlesMobblockSpawn, self.position, 0);
                 spawned_any = true;
             }
