@@ -701,6 +701,9 @@ pub struct Player {
     pub chunk_send_epoch: AtomicU32,
     pub has_played_before: AtomicBool,
     root_vehicle_uuid: AtomicCell<Option<Uuid>>,
+    /// Held while the player moves between the player lists of two worlds, and while a disconnect
+    /// removes them: a disconnect in the middle of a move would leave the player listed forever.
+    pub world_change: tokio::sync::Mutex<()>,
     pub chat_session: Arc<Mutex<ChatSession>>,
     pub signature_cache: Mutex<MessageCache>,
     pub player_screen_handler: Arc<std::sync::Mutex<PlayerScreenHandler>>,
@@ -1045,6 +1048,7 @@ impl Player {
             subscribed_debug_sample: AtomicBool::new(false),
             has_played_before: AtomicBool::new(false),
             root_vehicle_uuid: AtomicCell::new(None),
+            world_change: tokio::sync::Mutex::new(()),
             chat_session: Arc::new(Mutex::new(ChatSession::default())), // Placeholder value until the player actually sets their session id
             signature_cache: Mutex::new(MessageCache::default()),
             player_screen_handler: player_screen_handler.clone(),
@@ -1445,8 +1449,30 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .increment_custom(statistics::CustomStatistic::LeaveGame, 1);
+        let world_change = self.world_change.lock().await;
         let world = self.world();
-        world.remove_player(self, true).await;
+        if !world.remove_player(self) {
+            warn!(
+                "{} was not in the player list of {} when leaving it",
+                self.gameprofile.name,
+                world.get_world_name()
+            );
+        }
+        // Nothing may list a player that left: a leftover entry is found by UUID instead of the next session.
+        if let Some(server) = world.server.upgrade() {
+            for other in server.worlds.load().iter() {
+                if other.remove_player(self) {
+                    warn!(
+                        "{} was still in the player list of {} when leaving {}",
+                        self.gameprofile.name,
+                        other.get_world_name(),
+                        world.get_world_name()
+                    );
+                }
+            }
+        }
+        drop(world_change);
+        world.announce_leave(self).await;
 
         let cylindrical = self.watched_section.load();
         self.clean_up_chunk_tickets(&world.level);
@@ -4619,15 +4645,13 @@ impl Player {
                 let pitch = event.pitch;
                 let new_world = event.new_world;
 
-                self.set_client_loaded(false);
-                let Some(player) = current_world.remove_player(self, false).await else {
+                let world_change = self.world_change.lock().await;
+                if self.client.closed() || !current_world.remove_player(self) {
                     return;
-                };
-               new_world.players.rcu(|current_list| {
-                    let mut new_list = (**current_list).clone();
-                    new_list.push(player.clone());
-                    new_list
-                });
+                }
+                self.set_client_loaded(false);
+                let player = self.clone();
+                new_world.list_player(&player);
                 self.unload_watched_chunks(&current_world).await;
 
                 self.change_world_chunks(&current_world.level, &new_world);
@@ -4700,6 +4724,7 @@ impl Player {
 
                 // Registered after positioning, so spawns carry the new position.
                 new_world.add_arriving_player(&player);
+                drop(world_change);
 
                 self.send_abilities_update();
 

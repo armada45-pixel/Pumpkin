@@ -4380,15 +4380,23 @@ impl World {
 
                         // Detach from the old world before publishing into the new one, so no
                         // observer sees the player in a world whose chunk manager doesn't match.
-                        self.remove_player(player, false).await;
+                        let world_change = player.world_change.lock().await;
+                        if player.client.closed() {
+                            return;
+                        }
+                        if !self.remove_player(player) {
+                            drop(world_change);
+                            // A teleport moved the player meanwhile: respawn from the world they are in now.
+                            let current = player.world();
+                            if current.uuid != self.uuid {
+                                Box::pin(current.respawn_player(player, alive)).await;
+                            }
+                            return;
+                        }
                         player.unload_watched_chunks(self).await;
                         player.change_world_chunks(&self.level, &destination);
                         player.living_entity.entity.set_world(destination.clone());
-                        destination.players.rcu(|current_list| {
-                            let mut new_list = (**current_list).clone();
-                            new_list.push(player.clone());
-                            new_list
-                        });
+                        destination.list_player(player);
                     }
 
                     (Some(destination), position, yaw, pitch)
@@ -4775,12 +4783,17 @@ impl World {
     ///
     /// An `Option<Arc<Player>>` containing the player if found, or `None` if not.
     pub fn get_player_by_uuid(&self, id: uuid::Uuid) -> Option<Arc<Player>> {
-        self.players
-            .load()
-            .iter()
-            .find(|p| p.gameprofile.id == id)
-            .inspect(|player| entity_islands::check_reached(player.entity_id()))
-            .cloned()
+        let players = self.players.load();
+        let mut sessions = players.iter().filter(|p| p.gameprofile.id == id);
+        let first = sessions.next()?;
+        // An earlier session that is still closing must not hide the current one.
+        let player = if first.client.closed() {
+            sessions.find(|p| !p.client.closed()).unwrap_or(first)
+        } else {
+            first
+        };
+        entity_islands::check_reached(player.entity_id());
+        Some(player.clone())
     }
 
     /// Retrieves an entity by their unique UUID.
@@ -5025,6 +5038,48 @@ impl World {
         }
     }
 
+    /// Adds `player` to the player list, unless this session is already in it.
+    #[track_caller]
+    pub fn list_player(&self, player: &Arc<Player>) {
+        let mut listed = false;
+        self.players.rcu(|current_list| {
+            let mut new_list = (**current_list).clone();
+            listed = new_list.iter().any(|p| Arc::ptr_eq(p, player));
+            if !listed {
+                new_list.push(player.clone());
+            }
+            new_list
+        });
+        if listed {
+            warn!(
+                "{} is already in the player list of {} ({})",
+                player.gameprofile.name,
+                self.get_world_name(),
+                std::panic::Location::caller()
+            );
+        }
+    }
+
+    /// Removes `player` from the player list by session, not by UUID: an earlier session of the
+    /// same player may still be closing. Returns whether it was listed.
+    fn unlist_player(&self, player: &Arc<Player>) -> bool {
+        let mut removed = 0;
+        self.players.rcu(|current_list| {
+            let mut new_list = (**current_list).clone();
+            new_list.retain(|p| !Arc::ptr_eq(p, player));
+            removed = current_list.len() - new_list.len();
+            new_list
+        });
+        if removed > 1 {
+            warn!(
+                "{} was {removed} times in the player list of {}",
+                player.gameprofile.name,
+                self.get_world_name()
+            );
+        }
+        removed > 0
+    }
+
     /// Adds a player to the world and broadcasts a join message if enabled.
     ///
     /// This function takes a player's UUID and an `Arc<Player>` reference.
@@ -5034,12 +5089,9 @@ impl World {
     /// # Arguments
     ///
     /// * `player`: An `Arc<Player>` reference to the player object.
+    #[track_caller]
     pub fn add_player(&self, player: &Arc<Player>) -> Result<(), String> {
-        self.players.rcu(|current_list| {
-            let mut new_list = (**current_list).clone();
-            new_list.push(player.clone());
-            new_list
-        });
+        self.list_player(player);
         self.entity_tracker
             .add_entity(&(player.clone() as Arc<dyn EntityBase>), self);
         Ok(())
@@ -5118,95 +5170,64 @@ impl World {
             .pair_new_player_with_tracked_entities(player, self);
     }
 
-    /// Removes a player from the world and broadcasts a disconnect message if enabled.
+    /// Removes a player from the world and from its viewers' clients.
     ///
-    /// This function removes a player from the world based on their `Player` reference.
-    /// It performs the following actions:
-    ///
-    /// 1. Removes the player from the `current_players` map using their UUID.
-    /// 2. Broadcasts a `CRemovePlayerInfo` packet to all connected players to inform them about the player leaving.
-    /// 3. Removes the player's entity from the world using its entity ID.
-    /// 4. Optionally sends a disconnect message to all other players notifying them about the player leaving.
-    ///
-    /// # Arguments
-    ///
-    /// * `player`: A reference to the `Player` object to be removed.
-    /// * `fire_event`: A boolean flag indicating whether to fire a `PlayerLeaveEvent` event.
-    ///
-    /// # Notes
-    ///
-    /// - This function assumes `broadcast_packet_expect` and `remove_entity` are defined elsewhere.
-    /// - The disconnect message sending is currently optional. Consider making it a configurable option.
-    pub async fn remove_player(
-        &self,
-        player: &Arc<Player>,
-        fire_event: bool,
-    ) -> Option<Arc<Player>> {
-        let mut removed_player: Option<Arc<Player>> = None;
+    /// Returns whether this session was in the world.
+    pub fn remove_player(&self, player: &Arc<Player>) -> bool {
+        if !self.unlist_player(player) {
+            return false;
+        }
+        self.entity_tracker
+            .remove_entity(player.as_ref() as &dyn EntityBase, self);
+        let uuid = player.gameprofile.id;
+        let entity_id = player.entity_id();
 
-        self.players.rcu(|current_list| {
-            let mut new_list = (**current_list).clone();
-            // Find the player before we filter them out
-            let pos = new_list
-                .iter()
-                .position(|p| p.gameprofile.id == player.gameprofile.id);
-            if let Some(pos) = pos {
-                removed_player = Some(new_list.remove(pos));
-            }
-            new_list
-        });
-        if let Some(ref player) = removed_player {
-            self.entity_tracker
-                .remove_entity(player.as_ref() as &dyn EntityBase, self);
-            let uuid = player.gameprofile.id;
-            let entity_id = player.entity_id();
+        let bedrock_remove_player = CPlayerList {
+            action: CPlayerList::ACTION_REMOVE,
+            entries: vec![PlayerListEntry {
+                uuid,
+                entity_unique_id: VarLong(entity_id as i64),
+                username: player.gameprofile.name.clone(),
+                xuid: String::new(),
+                platform_chat_id: String::new(),
+                build_platform: BuildPlatform::Unknown,
+                skin: Skin::steve(),
+                is_teacher: false,
+                is_host: false,
+                is_sub_client: false,
+                player_color: [0, 0, 0, 0],
+            }],
+        };
 
-            let bedrock_remove_player = CPlayerList {
-                action: CPlayerList::ACTION_REMOVE,
-                entries: vec![PlayerListEntry {
-                    uuid,
-                    entity_unique_id: VarLong(entity_id as i64),
-                    username: player.gameprofile.name.clone(),
-                    xuid: String::new(),
-                    platform_chat_id: String::new(),
-                    build_platform: BuildPlatform::Unknown,
-                    skin: Skin::steve(),
-                    is_teacher: false,
-                    is_host: false,
-                    is_sub_client: false,
-                    player_color: [0, 0, 0, 0],
-                }],
-            };
+        self.broadcast_editioned(&CRemovePlayerInfo::new(&[uuid]), &bedrock_remove_player);
 
-            self.broadcast_editioned(&CRemovePlayerInfo::new(&[uuid]), &bedrock_remove_player);
+        self.broadcast_editioned(
+            &CRemoveEntities::new(&[entity_id.into()]),
+            &CRemoveActor::new(VarLong(entity_id as i64)),
+        );
+        true
+    }
 
-            self.broadcast_editioned(
-                &CRemoveEntities::new(&[entity_id.into()]),
-                &CRemoveActor::new(VarLong(entity_id as i64)),
-            );
+    /// Fires the `PlayerLeaveEvent` of a player that left the server from this world and announces it.
+    pub async fn announce_leave(&self, player: &Arc<Player>) {
+        let msg_comp = TextComponent::translate_cross(
+            translation::java::MULTIPLAYER_PLAYER_LEFT,
+            translation::bedrock::MULTIPLAYER_PLAYER_LEFT,
+            [TextComponent::text(player.gameprofile.name.clone())],
+        )
+        .color_named(NamedColor::Yellow);
+        let mut event = PlayerLeaveEvent::new(player.clone(), msg_comp);
 
-            if fire_event {
-                let msg_comp = TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_PLAYER_LEFT,
-                    translation::bedrock::MULTIPLAYER_PLAYER_LEFT,
-                    [TextComponent::text(player.gameprofile.name.clone())],
-                )
-                .color_named(NamedColor::Yellow);
-                let mut event = PlayerLeaveEvent::new(player.clone(), msg_comp);
+        if let Some(server) = self.server.upgrade() {
+            server.plugin_manager.fire(&server, &mut event).await;
 
-                if let Some(server) = self.server.upgrade() {
-                    server.plugin_manager.fire(&server, &mut event).await;
-
-                    if !event.cancelled {
-                        for player in self.players.load().iter() {
-                            player.send_system_message(&event.leave_message);
-                        }
-                        info!("{}", event.leave_message.to_pretty_console());
-                    }
+            if !event.cancelled {
+                for player in self.players.load().iter() {
+                    player.send_system_message(&event.leave_message);
                 }
+                info!("{}", event.leave_message.to_pretty_console());
             }
         }
-        removed_player
     }
 
     #[expect(clippy::needless_pass_by_value)]

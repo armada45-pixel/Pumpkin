@@ -835,6 +835,14 @@ impl Server {
             .admission_closed
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(earlier) = self.get_player_by_uuid(player.gameprofile.id) {
+            warn!(
+                "{} logs in while an earlier session is still in {} (connection closed: {})",
+                player.gameprofile.name,
+                earlier.world().get_world_name(),
+                earlier.client.closed()
+            );
+        }
         !*closed && world.add_player(player).is_ok()
     }
 
@@ -1095,12 +1103,17 @@ impl Server {
     ///
     /// An `Option<Arc<Player>>` containing the player if found, or `None` if not found.
     pub fn get_player_by_uuid(&self, id: uuid::Uuid) -> Option<Arc<Player>> {
+        let mut closing = None;
         for world in self.worlds.load().iter() {
             if let Some(player) = world.get_player_by_uuid(id) {
-                return Some(player);
+                // An earlier session that is still closing must not hide the current one.
+                if !player.client.closed() {
+                    return Some(player);
+                }
+                closing.get_or_insert(player);
             }
         }
-        None
+        closing
     }
 
     /// Counts the total number of players across all worlds.
