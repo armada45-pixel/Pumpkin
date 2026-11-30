@@ -4903,6 +4903,27 @@ impl World {
             player.try_send_client_packet(&CGameEvent::new(GameEvent::StartWaitingChunks, 0.0));
         }
 
+        // Also sent when clear: worlds can share a dimension type, and the client then keeps the old world's rain.
+        let (raining, rain_level, thunder_level) = {
+            let weather = self
+                .weather
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (weather.raining, weather.rain_level, weather.thunder_level)
+        };
+        let rain_event = if raining {
+            GameEvent::BeginRaining
+        } else {
+            GameEvent::EndRaining
+        };
+        for (event, value) in [
+            (rain_event, 0.0),
+            (GameEvent::RainLevelChange, rain_level.clamp(0.0, 1.0)),
+            (GameEvent::ThunderLevelChange, thunder_level.clamp(0.0, 1.0)),
+        ] {
+            player.try_send_client_packet(&CGameEvent::new(event, value));
+        }
+
         player.send_client_information();
         // The client just re-created the player entity (respawn or dimension change), so
         // it dropped its entity data; push it again or things like the second skin layer
@@ -4911,8 +4932,6 @@ impl World {
 
         chunker::update_position(player);
         // Update commands
-
-        player.set_health(20.0);
     }
 
     pub fn explode(
@@ -5303,6 +5322,8 @@ impl World {
         player.get_entity().last_pos.store(position);
         // Restore health last so pickups only resume at the respawn position.
         player.living_entity.reset_state();
+        // tick_health() only sends changed values, and the death packet is not recorded there.
+        player.last_sent_health.store(-1, Ordering::Relaxed);
 
         player.send_permission_lvl_update();
 
