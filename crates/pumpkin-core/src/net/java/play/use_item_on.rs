@@ -64,11 +64,7 @@ impl JavaClient {
                 server;
                 event;
                 'cancelled: {
-                    let state_id = world.get_block_state_id(&position);
-                    player.try_send_client_packet(&CBlockUpdate::new(
-                        position,
-                        VarInt(i32::from(state_id.as_u16())),
-                    ));
+                    resend_use_item_on(player, &world, position, face);
                     return Ok(());
                 }
             }}
@@ -110,11 +106,7 @@ impl JavaClient {
             server;
             event;
             'cancelled: {
-                let state_id = world.get_block_state_id(&position);
-                player.try_send_client_packet(&CBlockUpdate::new(
-                    position,
-                    VarInt(i32::from(state_id.as_u16())),
-                ));
+                resend_use_item_on(player, &world, position, face);
                 return Ok(());
             }
         }}
@@ -258,6 +250,7 @@ impl JavaClient {
         location: BlockPos,
         face: BlockDirection,
     ) -> Result<bool, BlockPlacingError> {
+        let placement_world = player.world();
         match server
             .block_registry
             .place_block(player, block, server, use_item_on, location, face)
@@ -269,7 +262,15 @@ impl JavaClient {
                 ));
                 Ok(true)
             }
-            Ok(None) => Ok(false),
+            Ok(None) => {
+                resend_use_item_on(
+                    player,
+                    &placement_world,
+                    location,
+                    face,
+                );
+                Ok(false)
+            }
             Err(crate::block::registry::BlockPlacingError::InvalidGamemode) => {
                 Err(BlockPlacingError::InvalidGamemode)
             }
@@ -277,6 +278,22 @@ impl JavaClient {
                 Err(BlockPlacingError::BlockOutOfWorld)
             }
         }
+    }
+}
+
+/// Resends the clicked block and the one next to it, like the end of `handleUseItemOn`.
+fn resend_use_item_on(
+    player: &Player,
+    world: &Arc<World>,
+    position: BlockPos,
+    face: BlockDirection,
+) {
+    for pos in [position, position.offset(face.to_offset())] {
+        let state_id = world.get_block_state_id(&pos);
+        player.try_send_client_packet(&CBlockUpdate::new(
+            pos,
+            VarInt(i32::from(state_id.as_u16())),
+        ));
     }
 }
 
