@@ -560,6 +560,20 @@ impl Server {
             })
     }
 
+    /// The world a saved `Dimension` key names: a dimension (`minecraft:the_nether`), or a world a plugin created,
+    /// saved as `minecraft:<world name in lowercase>` (see [`World::level_key`]; Paper writes the same).
+    pub fn world_by_level_key(&self, key: &str) -> Option<Arc<World>> {
+        if let Some(dimension) = Dimension::from_name(key) {
+            return Some(self.get_world_from_dimension(dimension));
+        }
+        let name = key.strip_prefix("minecraft:").unwrap_or(key);
+        self.worlds
+            .load()
+            .iter()
+            .find(|w| w.get_world_name().eq_ignore_ascii_case(name))
+            .cloned()
+    }
+
     pub fn create_world(self: &Arc<Self>, name: String, dimension: Dimension) -> Arc<World> {
         self.create_world_with_seed(name, dimension, None)
     }
@@ -816,11 +830,11 @@ impl Server {
         let Some(dimension_key) = data.get_string("Dimension") else {
             return Some((first_world, Some(data)));
         };
-        let Some(dimension) = Dimension::from_name(dimension_key) else {
+        let Some(world) = self.world_by_level_key(dimension_key) else {
             warn!("Invalid dimension key in player data: {dimension_key}");
             return Some((first_world, Some(data)));
         };
-        Some((self.get_world_from_dimension(dimension), Some(data)))
+        Some((world, Some(data)))
     }
 
     pub fn add_player(

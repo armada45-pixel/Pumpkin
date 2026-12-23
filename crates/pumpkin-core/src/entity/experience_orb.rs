@@ -388,8 +388,7 @@ impl EntityBase for ExperienceOrbEntity {
         } else {
             false
         };
-        if can_pickup {
-            player.living_entity.pickup(&self.entity, 1);
+        if can_pickup && player.living_entity.pickup(&self.entity, 1) {
             self.entity.remove();
             let amount = i32::try_from(self.amount).unwrap_or(i32::MAX);
             let remaining = player.apply_mending_from_xp(amount);

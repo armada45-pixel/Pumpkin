@@ -619,6 +619,8 @@ pub struct Player {
     pub respawn_point: std::sync::Mutex<Option<RespawnPoint>>,
     /// The player's last death location (vanilla `ServerPlayer.lastDeathLocation`).
     pub last_death_location: std::sync::Mutex<Option<(ResourceLocation, BlockPos)>>,
+    /// A plugin kept the inventory at the last death (`PlayerDeathEvent::keep_inventory`): the respawn keeps it too.
+    pub keep_inventory_on_respawn: AtomicBool,
     /// The player's sleep status
     pub sleeping_since: AtomicCell<Option<u8>>,
     /// Head position of the bed the player is currently sleeping in.
@@ -1014,6 +1016,7 @@ impl Player {
             // TODO: Send the CPlayerSpawnPosition packet when the client connects with proper values
             respawn_point: std::sync::Mutex::new(None),
             last_death_location: std::sync::Mutex::new(None),
+            keep_inventory_on_respawn: AtomicBool::new(false),
             sleeping_since: AtomicCell::new(None),
             sleeping_bed_pos: AtomicCell::new(None),
             sleeping_ignored: AtomicBool::new(false),
@@ -6178,7 +6181,9 @@ impl Player {
         );
     }
 
-    pub fn handle_killed(&self, death_msg: &TextComponent) {
+    /// `plugin_keep_inventory`: a plugin set `keep_inventory` on the `PlayerDeathEvent` (Bukkit `setKeepInventory`),
+    /// which keeps items and experience like the `keepInventory` game rule.
+    pub fn handle_killed(&self, death_msg: &TextComponent, plugin_keep_inventory: bool) {
         self.release_shoulders();
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerKilled,
@@ -6195,7 +6200,10 @@ impl Player {
             BlockPos::floored_v(self.position()),
         ));
 
-        let keep_inventory = { self.world().level_info.load().game_rules.keep_inventory };
+        let keep_inventory =
+            plugin_keep_inventory || self.world().level_info.load().game_rules.keep_inventory;
+        self.keep_inventory_on_respawn
+            .store(plugin_keep_inventory, Ordering::Relaxed);
 
         if !keep_inventory {
             let (main_inv, equipment) = {
@@ -8796,10 +8804,7 @@ impl EntityBase for Player {
                 .clamp(0, super::breath::DROWNING_INTERVAL - 1),
         );
 
-        nbt.put_string(
-            "Dimension",
-            self.world().dimension.minecraft_name.to_string(),
-        );
+        nbt.put_string("Dimension", self.world().level_key());
 
         if let Some(respawn) = self
             .respawn_point
