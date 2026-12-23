@@ -3523,7 +3523,8 @@ impl LivingEntity {
             let death_message = Self::get_death_message(dyn_self, damage_type, source, cause);
             let mut final_death_message = death_message;
             if let Some(player) = dyn_self.get_player() {
-                if let Some(player_arc) = world.get_player_by_uuid(player.gameprofile.id)
+                let keep_inventory = if let Some(player_arc) =
+                    world.get_player_by_uuid(player.gameprofile.id)
                     && let Some(server) = world.server.upgrade()
                 {
                     let mut event =
@@ -3537,9 +3538,12 @@ impl LivingEntity {
                         return;
                     }
                     final_death_message = event.death_message;
-                }
+                    event.keep_inventory
+                } else {
+                    false
+                };
 
-                player.handle_killed(&final_death_message);
+                player.handle_killed(&final_death_message, keep_inventory);
             }
 
             if show_death_messages && let Some(server) = world.server.upgrade() {

@@ -5915,7 +5915,10 @@ impl World {
 
         // Vanilla `restartClientLoadTimerAfterRespawn`: invulnerable and still until loaded
         player.set_client_loaded(false);
-        if !keep_inventory {
+        let kept_by_plugin = player
+            .keep_inventory_on_respawn
+            .swap(false, Ordering::Relaxed);
+        if !keep_inventory && !kept_by_plugin {
             player.set_experience(0, 0.0, 0);
             player.inventory.clear();
         }

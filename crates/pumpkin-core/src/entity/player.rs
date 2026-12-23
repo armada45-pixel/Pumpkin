@@ -708,6 +708,8 @@ pub struct Player {
     pub respawn_point: std::sync::Mutex<Option<RespawnPoint>>,
     /// The player's last death location (vanilla `ServerPlayer.lastDeathLocation`).
     pub last_death_location: std::sync::Mutex<Option<(ResourceLocation, BlockPos)>>,
+    /// A plugin kept the inventory at the last death, so the respawn keeps it too.
+    pub keep_inventory_on_respawn: AtomicBool,
     /// The player's sleep status
     pub sleeping_since: AtomicCell<Option<u8>>,
     /// Head position of the bed the player is currently sleeping in.
@@ -1118,6 +1120,7 @@ impl Player {
             // TODO: Send the CPlayerSpawnPosition packet when the client connects with proper values
             respawn_point: std::sync::Mutex::new(None),
             last_death_location: std::sync::Mutex::new(None),
+            keep_inventory_on_respawn: AtomicBool::new(false),
             sleeping_since: AtomicCell::new(None),
             sleeping_bed_pos: AtomicCell::new(None),
             sleeping_ignored: AtomicBool::new(false),
@@ -7125,7 +7128,8 @@ impl Player {
         );
     }
 
-    pub fn handle_killed(&self, death_msg: &TextComponent) {
+    /// `plugin_keep_inventory` keeps items and experience like the `keepInventory` game rule.
+    pub fn handle_killed(&self, death_msg: &TextComponent, plugin_keep_inventory: bool) {
         self.release_shoulders();
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerKilled,
@@ -7142,7 +7146,10 @@ impl Player {
             BlockPos::floored_v(self.position()),
         ));
 
-        let keep_inventory = { self.world().level_info.load().game_rules.keep_inventory };
+        let keep_inventory =
+            plugin_keep_inventory || self.world().level_info.load().game_rules.keep_inventory;
+        self.keep_inventory_on_respawn
+            .store(plugin_keep_inventory, Ordering::Relaxed);
 
         if !keep_inventory {
             let (main_inv, equipment) = {
@@ -9660,6 +9667,10 @@ impl EntityBase for Player {
 
         let total_exp = experience::points_to_level(self.experience_level.load(Ordering::Relaxed))
             .saturating_add(self.experience_points.load(Ordering::Relaxed));
+        // Saved so that a relog on the death screen does not lose the kept items.
+        if self.keep_inventory_on_respawn.load(Ordering::Relaxed) {
+            nbt.put_bool("PumpkinKeepInventory", true);
+        }
         nbt.put_float("XpP", self.experience_progress.load());
         nbt.put_int("XpLevel", self.experience_level.load(Ordering::Relaxed));
         nbt.put_int("XpTotal", total_exp);
@@ -9787,6 +9798,11 @@ impl EntityBase for Player {
         self.ender_chest_inventory.read_nbt_non_mut(nbt);
         self.living_entity
             .apply_current_equipment_attribute_modifiers();
+
+        self.keep_inventory_on_respawn.store(
+            nbt.get_bool("PumpkinKeepInventory").unwrap_or(false),
+            Ordering::Relaxed,
+        );
 
         let xp_p = nbt.get_float("XpP").unwrap_or(0.0);
         let xp_level = nbt.get_int("XpLevel");
