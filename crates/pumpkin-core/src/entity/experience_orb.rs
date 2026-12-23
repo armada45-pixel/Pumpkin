@@ -399,16 +399,15 @@ impl EntityBase for ExperienceOrbEntity {
     }
 
     fn on_player_collision(&self, player: &Arc<Player>) {
-        let can_pickup = if let Ok(mut delay) = player.experience_pick_up_delay.try_lock()
-            && *delay == 0
-        {
-            *delay = 2;
-            true
-        } else {
-            false
-        };
-        if can_pickup {
-            player.living_entity.pickup(&self.entity, 1);
+        let can_pickup = player
+            .experience_pick_up_delay
+            .try_lock()
+            .is_ok_and(|delay| *delay == 0);
+        if can_pickup && player.living_entity.pickup(&self.entity, 1) {
+            // Only now: a cancelled orb must not hold up the others the player stands on.
+            if let Ok(mut delay) = player.experience_pick_up_delay.lock() {
+                *delay = 2;
+            }
             self.entity.remove();
             let amount = i32::try_from(self.amount).unwrap_or(i32::MAX);
             let remaining = player.apply_mending_from_xp(amount);
