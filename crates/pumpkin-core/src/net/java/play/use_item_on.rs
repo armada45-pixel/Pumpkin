@@ -42,7 +42,7 @@ impl JavaClient {
                 pumpkin_data::translation::java::BUILD_SPAWN_PROTECTION,
                 [TextComponent::text(player.gameprofile.name.clone())],
             ));
-            player.sync_block_state(&world, position);
+            sync_block_state(player, &world, position);
             return Ok(());
         }
 
@@ -288,13 +288,16 @@ fn resend_use_item_on(
     position: BlockPos,
     face: BlockDirection,
 ) {
-    for pos in [position, position.offset(face.to_offset())] {
-        let state_id = world.get_block_state_id(&pos);
-        player.try_send_client_packet(&CBlockUpdate::new(
-            pos,
-            VarInt(i32::from(state_id.as_u16())),
-        ));
-    }
+    sync_block_state(player, world, position);
+    sync_block_state(player, world, position.offset(face.to_offset()));
+}
+
+fn sync_block_state(player: &Player, world: &World, position: BlockPos) {
+    let state_id = world.get_block_state_id(&position);
+    player.try_send_client_packet(&CBlockUpdate::new(
+        position,
+        VarInt(i32::from(state_id.as_u16())),
+    ));
 }
 
 fn trigger_item_used_on_block_advancement(
