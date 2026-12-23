@@ -44,6 +44,7 @@ pub mod stopwatches;
 pub mod time;
 pub mod village_siege;
 pub mod wandering_trader_spawner;
+mod world_uuid;
 
 use crate::block::RandomTickArgs;
 use crate::world::chunker::is_within_chebyshev_distance;
@@ -525,7 +526,10 @@ impl World {
         drop(chunk_loading);
 
         Self {
-            uuid: Uuid::new_v4(),
+            uuid: world_uuid::world_uuid(
+                &level.level_folder.dim_folder,
+                level_info.load().data_version,
+            ),
             level,
             level_info,
             players: ArcSwap::new(Arc::new(Vec::new())),
