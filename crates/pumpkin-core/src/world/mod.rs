@@ -5511,7 +5511,8 @@ impl World {
         chunker::update_position(player);
         // Update commands
 
-        player.set_health(20.0);
+        // The client reset its health with the new player entity: let the next tick send ours again.
+        player.last_sent_health.store(-1, Ordering::Relaxed);
     }
 
     pub fn explode(
