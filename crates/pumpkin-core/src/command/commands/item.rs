@@ -1,5 +1,7 @@
 use pumpkin_data::command_registry::context_key_set;
 use pumpkin_data::data_component_impl::EquipmentSlot;
+use pumpkin_data::item::Item;
+use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::translation;
 use pumpkin_inventory::Inventory;
 use pumpkin_inventory::screen_handler::InventoryPlayer;
@@ -40,6 +42,22 @@ const ERROR_NO_SUCH_SLOT: CommandErrorType<1> = CommandErrorType::new(
 
 struct BlockReplaceExecutor {
     has_count: bool,
+}
+
+/// `[name]` with the item as hover. Air gets no hover: the client cannot decode an air `show_item`
+/// and drops the whole chat message.
+fn item_text(stack: &ItemStack, item_name: &str, count: i32) -> TextComponent {
+    let text = TextComponent::text("[")
+        .add_child(stack.translated_name())
+        .add_child(TextComponent::text("]"));
+    if stack.item.id == Item::AIR.id {
+        return text;
+    }
+    text.hover_event(HoverEvent::ShowItem {
+        id: item_name.to_string().into(),
+        count: Some(count),
+        components: None,
+    })
 }
 
 impl CommandExecutor for BlockReplaceExecutor {
@@ -89,14 +107,7 @@ impl CommandExecutor for BlockReplaceExecutor {
                 TextComponent::text(pos.0.x.to_string()),
                 TextComponent::text(pos.0.y.to_string()),
                 TextComponent::text(pos.0.z.to_string()),
-                TextComponent::text("[")
-                    .add_child(parsed_stack.translated_name())
-                    .add_child(TextComponent::text("]"))
-                    .hover_event(HoverEvent::ShowItem {
-                        id: item_name.to_string().into(),
-                        count: Some(count),
-                        components: None,
-                    }),
+                item_text(&parsed_stack, item_name, count),
             ],
         );
         context.source.send_feedback(msg, true);
@@ -243,14 +254,7 @@ impl CommandExecutor for EntityReplaceExecutor {
                 translation::java::COMMANDS_ITEM_ENTITY_SET_SUCCESS_SINGLE,
                 [
                     targets[0].as_ref().get_display_name(),
-                    TextComponent::text("[")
-                        .add_child(parsed_stack.translated_name())
-                        .add_child(TextComponent::text("]"))
-                        .hover_event(HoverEvent::ShowItem {
-                            id: item_name.to_string().into(),
-                            count: Some(count),
-                            components: None,
-                        }),
+                    item_text(&parsed_stack, item_name, count),
                 ],
             )
         } else {
@@ -259,14 +263,7 @@ impl CommandExecutor for EntityReplaceExecutor {
                 translation::java::COMMANDS_ITEM_ENTITY_SET_SUCCESS_MULTIPLE,
                 [
                     TextComponent::text(modified_count.to_string()),
-                    TextComponent::text("[")
-                        .add_child(parsed_stack.translated_name())
-                        .add_child(TextComponent::text("]"))
-                        .hover_event(HoverEvent::ShowItem {
-                            id: item_name.to_string().into(),
-                            count: Some(count),
-                            components: None,
-                        }),
+                    item_text(&parsed_stack, item_name, count),
                 ],
             )
         };
