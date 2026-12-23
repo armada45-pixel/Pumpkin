@@ -195,6 +195,7 @@ pub mod environment;
 mod players;
 pub(crate) use players::player_touch::pickup_area;
 pub mod scoreboard;
+mod world_uuid;
 
 pub use environment::{EnvironmentAttributes, brightness, sleep_status, time, weather};
 pub use pumpkin_data::environment_attribute::{Activity, MoonPhase};
@@ -621,7 +622,10 @@ impl World {
         drop(chunk_loading);
 
         Self {
-            uuid: Uuid::new_v4(),
+            uuid: world_uuid::world_uuid(
+                &level.level_folder.dim_folder,
+                level_info.load().data_version,
+            ),
             level,
             level_info,
             metadata_save: Arc::default(),
