@@ -8773,6 +8773,10 @@ impl EntityBase for Player {
 
         let total_exp = experience::points_to_level(self.experience_level.load(Ordering::Relaxed))
             .saturating_add(self.experience_points.load(Ordering::Relaxed));
+        // Saved so that a relog on the death screen does not lose the kept items.
+        if self.keep_inventory_on_respawn.load(Ordering::Relaxed) {
+            nbt.put_bool("PumpkinKeepInventory", true);
+        }
         nbt.put_float("XpP", self.experience_progress.load());
         nbt.put_int("XpLevel", self.experience_level.load(Ordering::Relaxed));
         nbt.put_int("XpTotal", total_exp);
@@ -8887,6 +8891,11 @@ impl EntityBase for Player {
         self.ender_chest_inventory.read_nbt_non_mut(nbt);
         self.living_entity
             .apply_current_equipment_attribute_modifiers();
+
+        self.keep_inventory_on_respawn.store(
+            nbt.get_bool("PumpkinKeepInventory").unwrap_or(false),
+            Ordering::Relaxed,
+        );
 
         let xp_p = nbt.get_float("XpP").unwrap_or(0.0);
         let xp_level = nbt.get_int("XpLevel");

@@ -45,7 +45,12 @@ fn load_or_create(file: &Path, data_version: i32) -> Result<Uuid, Box<dyn std::e
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    write_gzip_compound_tag(root, File::create(file)?)?;
+    // Rename into place: a crash while writing must not leave a file that can never be read.
+    let temporary = file.with_extension("dat.tmp");
+    let out = File::create(&temporary)?;
+    write_gzip_compound_tag(root, &out)?;
+    out.sync_all()?;
+    fs::rename(temporary, file)?;
     Ok(id)
 }
 
