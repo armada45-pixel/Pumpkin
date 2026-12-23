@@ -1506,7 +1506,7 @@ impl Player {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .increment_custom(statistics::CustomStatistic::LeaveGame, 1);
         let world = self.world();
-        world.remove_player(self, true).await;
+        let left = world.remove_player(self, true).await.is_some();
 
         let entity = &self.living_entity.entity;
         if entity
@@ -1515,6 +1515,21 @@ impl Player {
             .is_ok()
         {
             entity.removed.store(true, Ordering::Release);
+        }
+
+        // A disconnect in the middle of a world change leaves this session in another world's list.
+        // `removed` is set first: a change that lists the player after this sweep sees it and undoes that.
+        let worlds = world.server.upgrade().map(|server| server.worlds.load_full());
+        for other in worlds.iter().flat_map(|worlds| worlds.iter()) {
+            if other.lists_session(self) {
+                warn!(
+                    "{} was still in the player list of {} when leaving {}",
+                    self.gameprofile.name,
+                    other.get_world_name(),
+                    world.get_world_name()
+                );
+                other.remove_player(self, !left).await;
+            }
         }
 
         if matches!(self.client.as_ref(), ClientPlatform::SimulatedPlayer(_)) {
@@ -5236,6 +5251,10 @@ impl Player {
                     new_list.push(player.clone());
                     new_list
                 });
+                if self.living_entity.entity.is_removed() {
+                    new_world.remove_player(self, false).await;
+                    return;
+                }
                 self.unload_watched_chunks(&current_world).await;
 
                 self.change_world_chunks(&current_world.level, &new_world);

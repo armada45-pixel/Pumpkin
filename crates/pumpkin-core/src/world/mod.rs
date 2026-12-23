@@ -5237,6 +5237,10 @@ impl World {
                             new_list.push(player.clone());
                             new_list
                         });
+                        if player.living_entity.entity.is_removed() {
+                            destination.remove_player(player, false).await;
+                            return;
+                        }
                     }
 
                     (Some(destination), position, yaw, pitch)
@@ -5965,6 +5969,11 @@ impl World {
         }
     }
 
+    /// Whether this session of the player is listed here; `get_player_by_uuid` also finds another session.
+    pub fn lists_session(&self, player: &Arc<Player>) -> bool {
+        self.players.load().iter().any(|p| Arc::ptr_eq(p, player))
+    }
+
     /// Adds a player to the world and broadcasts a join message if enabled.
     ///
     /// This function takes a player's UUID and an `Arc<Player>` reference.
@@ -6124,9 +6133,8 @@ impl World {
         self.players.rcu(|current_list| {
             let mut new_list = (**current_list).clone();
             // Find the player before we filter them out
-            let pos = new_list
-                .iter()
-                .position(|p| p.gameprofile.id == player.gameprofile.id);
+            // by session: an earlier session of the same player may still be closing
+            let pos = new_list.iter().position(|p| Arc::ptr_eq(p, player));
             if let Some(pos) = pos {
                 removed_player = Some(new_list.remove(pos));
             }
