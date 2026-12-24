@@ -75,7 +75,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<BTreeMap<Identifier, Progress>, Adv
         serde_json::from_slice(bytes).map_err(AdvancementDataError::Json)?;
     if json.get("DataVersion").is_some() {
         let file: VanillaFile = serde_json::from_value(json).map_err(AdvancementDataError::Json)?;
-        if file.data_version != WORLD_VERSION {
+        // The layout has not changed since advancements got a DataVersion, and progress for ids this
+        // version lacks is kept as is, so files saved before an upgrade load. Newer ones may not.
+        if file.data_version > WORLD_VERSION {
             return Err(AdvancementDataError::Version(file.data_version));
         }
         return Ok(file.progress);

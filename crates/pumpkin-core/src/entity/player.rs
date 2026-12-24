@@ -6113,7 +6113,7 @@ impl Player {
     }
 
     pub fn get_ip(&self) -> String {
-        self.client.address().to_string()
+        self.client.address().ip().to_string()
     }
 
     pub async fn respawn(self: &Arc<Self>) {

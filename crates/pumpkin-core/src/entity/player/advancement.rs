@@ -979,6 +979,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn file_from_an_older_version_loads_and_a_newer_one_is_left_alone() {
+        let dir = tempdir().unwrap();
+        let manager = Arc::new(AdvancementManager::new(dir.path(), true, true));
+        let mut pa = PlayerAdvancement::new(manager, Uuid::new_v4());
+        let file = |version: i32| {
+            format!(
+                r#"{{"minecraft:story/root":{{"criteria":{{"crafting_table":"2025-12-29 21:27:06 +0700"}},"done":true}},"DataVersion":{version}}}"#
+            )
+        };
+        std::fs::write(&pa.path, file(4671)).unwrap();
+        pa.load().unwrap();
+        assert!(pa.progress.map[Advancement::STORY_ROOT].is_done());
+
+        let newer = file(pumpkin_data::game_version::WORLD_VERSION + 1);
+        std::fs::write(&pa.path, &newer).unwrap();
+        assert!(matches!(pa.load(), Err(AdvancementDataError::Version(_))));
+        pa.save().await.unwrap();
+        assert_eq!(std::fs::read_to_string(&pa.path).unwrap(), newer);
+    }
+
+    #[tokio::test]
     async fn save_disabled() {
         let temp_dir = tempdir().unwrap();
         let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, false));
