@@ -35,13 +35,18 @@ impl BrushableBlock {
         if let Some(be) = world.get_block_entity(pos)
             && let Some(brush_be) = be.as_any().downcast_ref::<BrushableBlockBlockEntity>()
         {
-            let mut hits = brush_be
-                .hits
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *hits += 1;
+            // Released before the block changes: that fires events, and a plugin may read this
+            // block entity meanwhile.
+            let hits = {
+                let mut hits = brush_be
+                    .hits
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *hits += 1;
+                *hits
+            };
 
-            if *hits >= 4 {
+            if hits >= 4 {
                 let item = brush_be
                     .item
                     .lock()
@@ -67,7 +72,7 @@ impl BrushableBlock {
 
                 world.play_sound(sound, SoundCategory::Blocks, &pos.to_f64());
             } else {
-                props.dusted = (*hits as u8).min(3);
+                props.dusted = (hits as u8).min(3);
                 world.set_block_state(pos, props.to_state_id(block), BlockFlags::NOTIFY_ALL);
 
                 let sound = if is_gravel {
@@ -105,15 +110,19 @@ impl BlockBehaviour for BrushableBlock {
         if let Some(be) = args.world.get_block_entity(args.position)
             && let Some(brush_be) = be.as_any().downcast_ref::<BrushableBlockBlockEntity>()
         {
-            let mut hits = brush_be
-                .hits
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if *hits > 0 {
-                *hits -= 1;
+            let hits = {
+                let mut hits = brush_be
+                    .hits
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let before = *hits;
+                *hits = before.saturating_sub(1).max(0);
+                (before > 0).then_some(*hits)
+            };
+            if let Some(hits) = hits {
                 let state = args.world.get_block_state(args.position);
                 let mut props = SuspiciousSandLikeProperties::from_state_id(state.id);
-                let new_dusted = (*hits as u8).min(3);
+                let new_dusted = (hits as u8).min(3);
                 if props.dusted != new_dusted {
                     props.dusted = new_dusted;
                     args.world.set_block_state(

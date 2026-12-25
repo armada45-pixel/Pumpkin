@@ -808,13 +808,16 @@ impl TrialSpawnerStateData {
 }
 
 /// Core Trial Spawner engine and state machine logic.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TrialSpawner {
     pub data: TrialSpawnerStateData,
     pub config: TrialSpawnerFullConfig,
     pub player_detector: PlayerDetector,
     pub override_peaceful_and_mob_spawn_rule: bool,
     pub is_ominous: bool,
+    /// Bumped when a player or plugin reconfigures the spawner, so a tick that was already
+    /// running does not write its older copy back.
+    revision: u32,
 }
 
 impl TrialSpawner {
@@ -833,6 +836,7 @@ impl TrialSpawner {
             player_detector,
             override_peaceful_and_mob_spawn_rule: false,
             is_ominous: false,
+            revision: 0,
         }
     }
 
@@ -1567,15 +1571,10 @@ impl TrialSpawner {
         }
     }
 
-    pub fn override_entity_to_spawn(
-        &mut self,
-        entity_type: &'static EntityType,
-        world: &Arc<World>,
-        spawner_pos: BlockPos,
-    ) {
+    fn reconfigure(&mut self, config: TrialSpawnerFullConfig) {
+        self.config = config;
         self.data.reset();
-        self.config = self.config.override_entity(entity_type);
-        self.set_state(world, spawner_pos, TrialSpawnerState::Inactive);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub const fn set_player_detector(&mut self, player_detector: PlayerDetector) {
@@ -1610,8 +1609,14 @@ impl BlockEntity for TrialSpawnerBlockEntity {
             false
         };
 
-        if let Ok(mut spawner) = self.trial_spawner.lock() {
-            spawner.tick_server(world, self.position, is_ominous);
+        // Ticking fires plugin events, and a plugin may read this block entity from another
+        // thread while the tick waits for it, so the lock must not be held meanwhile.
+        let mut spawner = self.lock().clone();
+        spawner.tick_server(world, self.position, is_ominous);
+        if !self.store_ticked(spawner) {
+            // Reconfigured meanwhile: the tick may have set the block to its old state since.
+            let spawner = self.lock().clone();
+            spawner.set_state(world, self.position, TrialSpawnerState::Inactive);
         }
     }
 
@@ -1670,18 +1675,38 @@ impl TrialSpawnerBlockEntity {
         Self::with_config(position, TrialSpawnerFullConfig::from_key(key))
     }
 
-    pub fn set_entity_type(&self, entity_type: &'static EntityType, world: &Arc<World>) {
-        if let Ok(mut spawner) = self.trial_spawner.lock() {
-            spawner.override_entity_to_spawn(entity_type, world, self.position);
+    fn lock(&self) -> std::sync::MutexGuard<'_, TrialSpawner> {
+        self.trial_spawner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Returns `false` and keeps the current data if the spawner was reconfigured meanwhile.
+    fn store_ticked(&self, ticked: TrialSpawner) -> bool {
+        let mut spawner = self.lock();
+        let unchanged = spawner.revision == ticked.revision;
+        if unchanged {
+            *spawner = ticked;
         }
+        unchanged
+    }
+
+    pub fn set_entity_type(&self, entity_type: &'static EntityType, world: &Arc<World>) {
+        let config = self.lock().config.override_entity(entity_type);
+        self.reconfigure(config, world);
     }
 
     pub fn set_trial_spawner_key(&self, key: &TrialSpawnerKey, world: &Arc<World>) {
-        if let Ok(mut spawner) = self.trial_spawner.lock() {
-            spawner.config = TrialSpawnerFullConfig::from_key(key);
-            spawner.data.reset();
-            spawner.set_state(world, self.position, TrialSpawnerState::Inactive);
-        }
+        self.reconfigure(TrialSpawnerFullConfig::from_key(key), world);
+    }
+
+    fn reconfigure(&self, config: TrialSpawnerFullConfig, world: &Arc<World>) {
+        let spawner = {
+            let mut spawner = self.lock();
+            spawner.reconfigure(config);
+            spawner.clone()
+        };
+        spawner.set_state(world, self.position, TrialSpawnerState::Inactive);
     }
 }
 
@@ -1710,6 +1735,28 @@ mod tests {
         // 3 players
         assert_eq!(config.calculate_target_total_mobs(3), 10);
         assert_eq!(config.calculate_target_simultaneous_mobs(3), 4);
+    }
+
+    #[test]
+    fn running_tick_does_not_undo_a_reconfigure() {
+        let entity = TrialSpawnerBlockEntity::new(BlockPos::new(0, 0, 0));
+        let mut ticked = entity.lock().clone();
+        ticked.data.total_mobs_spawned = 3;
+        assert!(entity.store_ticked(ticked.clone()));
+        assert_eq!(entity.lock().data.total_mobs_spawned, 3);
+
+        let sheep = TrialSpawnerFullConfig::default().override_entity(&EntityType::SHEEP);
+        entity.lock().reconfigure(sheep);
+        assert!(!entity.store_ticked(ticked));
+        let spawner = entity.lock();
+        assert_eq!(spawner.data.total_mobs_spawned, 0);
+        assert_eq!(
+            spawner.config.normal.spawn_potentials[0]
+                .data
+                .entity_type
+                .map(|e| e.id),
+            Some(EntityType::SHEEP.id)
+        );
     }
 
     #[test]

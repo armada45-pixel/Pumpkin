@@ -81,6 +81,7 @@ impl BlockEntity for CampfireBlockEntity {
         Some(build_campfire_actor(self.position, &items))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn tick(&self, world: &Arc<World>) {
         let block = world.get_block(&self.position);
         if block != &Block::CAMPFIRE && block != &Block::SOUL_CAMPFIRE {
@@ -115,11 +116,14 @@ impl BlockEntity for CampfireBlockEntity {
                 continue;
             };
 
+            // Not locked while the event fires: a plugin may read this block entity meanwhile.
             let total = {
-                let mut total = self.cooking_total_times[slot]
+                let total = *self.cooking_total_times[slot]
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if *total <= 0 {
+                if total > 0 {
+                    total
+                } else {
                     let mut cooking_time = recipe.cookingtime;
                     if let Some(server) = world.server.upgrade() {
                         let mut event = crate::plugin::api::events::block::campfire_start::CampfireStartEvent::new(
@@ -135,9 +139,11 @@ impl BlockEntity for CampfireBlockEntity {
                         }
                         cooking_time = event.cooking_time;
                     }
-                    *total = cooking_time;
+                    *self.cooking_total_times[slot]
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = cooking_time;
+                    cooking_time
                 }
-                *total
             };
 
             let finished = {

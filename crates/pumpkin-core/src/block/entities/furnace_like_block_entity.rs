@@ -528,6 +528,7 @@ macro_rules! impl_block_entity_for_cooking {
                                             if items_guard[1].is_empty() {
                                                 items_guard[1] = remainder_stack;
                                             } else {
+                                                drop(items_guard);
                                                 let pos = self.position.to_centered_f64();
                                                 let entity = $crate::entity::Entity::new(
                                                     world.clone(),

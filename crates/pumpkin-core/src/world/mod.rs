@@ -5090,6 +5090,17 @@ impl World {
 
     #[allow(clippy::too_many_lines)]
     pub async fn respawn_player(self: &Arc<Self>, player: &Arc<Player>, alive: bool) {
+        // Two requests in a row (a double click on Respawn) both saw a dead player, and the second
+        // respawn cleared the inventory a plugin had kept.
+        let Ok(respawning) = player.respawning.try_lock() else {
+            return;
+        };
+        // `dead` too: a plugin can raise the health of a dead player, who must still respawn.
+        let living = &player.living_entity;
+        if !alive && !living.dead.load(Ordering::Relaxed) && living.health.load() > 0.0 {
+            return;
+        }
+
         let last_death_location = player
             .last_death_location
             .lock()
@@ -5357,6 +5368,8 @@ impl World {
         player.get_entity().last_pos.store(position);
         // Restore health last so pickups only resume at the respawn position.
         player.living_entity.reset_state();
+        // Alive again: a death during the events below needs its own respawn.
+        drop(respawning);
         // tick_health() only sends changed values, and the death packet is not recorded there.
         player.last_sent_health.store(-1, Ordering::Relaxed);
 

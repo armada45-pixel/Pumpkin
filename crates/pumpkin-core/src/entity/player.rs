@@ -656,6 +656,8 @@ pub struct Player {
     pub last_death_location: std::sync::Mutex<Option<(ResourceLocation, BlockPos)>>,
     /// A plugin kept the inventory at the last death (`PlayerDeathEvent::keep_inventory`): the respawn keeps it too.
     pub keep_inventory_on_respawn: AtomicBool,
+    /// Held while the player respawns: a second request must not run beside the first.
+    pub respawning: tokio::sync::Mutex<()>,
     /// The player's sleep status
     pub sleeping_since: AtomicCell<Option<u8>>,
     /// Head position of the bed the player is currently sleeping in.
@@ -1052,6 +1054,7 @@ impl Player {
             respawn_point: std::sync::Mutex::new(None),
             last_death_location: std::sync::Mutex::new(None),
             keep_inventory_on_respawn: AtomicBool::new(false),
+            respawning: tokio::sync::Mutex::new(()),
             sleeping_since: AtomicCell::new(None),
             sleeping_bed_pos: AtomicCell::new(None),
             sleeping_ignored: AtomicBool::new(false),
