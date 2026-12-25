@@ -206,7 +206,7 @@ impl JavaClient {
                         }
                     }
                     Some(ingredient) => {
-                        if stack.is_empty() || !ingredient.match_item(stack.item) {
+                        if stack.is_empty() || !ingredient.match_stack(&stack) {
                             ok = false;
                             break;
                         }

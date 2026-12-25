@@ -79,7 +79,14 @@ fn write_item_stack_slot_display(
 ) -> Result<(), WritingError> {
     let static_item = Item::from_id(item.id)
         .ok_or_else(|| WritingError::Message(format!("item id {} must exist", item.id)))?;
-    let stack = ItemStack::new(count, static_item);
+    write_stack_slot_display(write, ItemStack::new(count, static_item), version)
+}
+
+fn write_stack_slot_display(
+    write: &mut impl Write,
+    stack: ItemStack,
+    version: JavaMinecraftVersion,
+) -> Result<(), WritingError> {
     // A result without an `id` lowers to air, which vanilla rejects as an item stack
     if stack.is_empty() {
         return write_empty_slot_display(write, version);
@@ -765,6 +772,17 @@ fn write_dynamic_ingredient_slot_display(
                 }
             }
         }
+        crate::codec::recipe::OwnedRecipeIngredient::Exact(stacks) => {
+            if let [stack] = stacks.as_slice() {
+                write_stack_slot_display(write, stack.clone(), version)?;
+            } else {
+                write.write_var_int(&VarInt(SLOT_DISPLAY_COMPOSITE as i32))?;
+                write.write_var_int(&VarInt(stacks.len() as i32))?;
+                for stack in stacks {
+                    write_stack_slot_display(write, stack.clone(), version)?;
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -819,6 +837,12 @@ fn write_dynamic_ingredient_holderset(
                 }
             }
         }
+        crate::codec::recipe::OwnedRecipeIngredient::Exact(stacks) => {
+            write.write_var_int(&VarInt(stacks.len() as i32 + 1))?;
+            for stack in stacks {
+                write.write_var_int(&VarInt(stack.item.id as i32))?;
+            }
+        }
     }
     Ok(())
 }
@@ -828,6 +852,9 @@ fn write_dynamic_result_slot_display(
     result: &crate::codec::recipe::OwnedRecipeResult,
     version: JavaMinecraftVersion,
 ) -> Result<(), WritingError> {
+    if let Some(stack) = &result.stack {
+        return write_stack_slot_display(write, stack.clone(), version);
+    }
     let key = result
         .item_id
         .strip_prefix("minecraft:")

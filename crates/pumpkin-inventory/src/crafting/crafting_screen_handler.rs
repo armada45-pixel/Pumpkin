@@ -46,7 +46,7 @@ use pumpkin_data::screen::WindowType;
 use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::tag;
 use pumpkin_data::tag::Taggable;
-use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnedCraftingRecipe};
+use pumpkin_protocol::codec::recipe::{DynamicRecipe, OwnedCraftingRecipe, OwnedRecipeResult};
 
 /// The result slot in a crafting screen.
 pub struct ResultSlot {
@@ -925,9 +925,8 @@ fn recipe_matches(
             result,
             ..
         }) => {
-            #[allow(clippy::redundant_closure_for_method_calls)]
             if pattern.len() != input_height
-                || pattern.first().map_or(0, |f| f.len()) != input_width
+                || pattern.iter().any(|row| row.chars().count() != input_width)
             {
                 return None;
             }
@@ -941,35 +940,22 @@ fn recipe_matches(
             }
             let x_offset = top_x;
             let y_offset = top_y;
-            let mut matched = true;
-            'outer: for (y, row_str) in pattern.iter().enumerate() {
-                for (x, current_key) in row_str.chars().enumerate() {
-                    let slot = inventory
-                        .get_stack((y + y_offset) * inventory.get_width() + (x + x_offset));
-                    if current_key == ' ' {
-                        if !slot.is_empty() {
-                            matched = false;
-                            break 'outer;
+            let matches = |mirrored: bool| {
+                pattern.iter().enumerate().all(|(y, row)| {
+                    row.chars().enumerate().all(|(x, current_key)| {
+                        let x = if mirrored { input_width - 1 - x } else { x };
+                        let slot = inventory
+                            .get_stack((y + y_offset) * inventory.get_width() + (x + x_offset));
+                        if current_key == ' ' {
+                            return slot.is_empty();
                         }
-                        continue;
-                    }
-                    let Some(ingredient) =
-                        key.iter().find(|(k, _)| *k == current_key).map(|(_, v)| v)
-                    else {
-                        matched = false;
-                        break 'outer;
-                    };
-                    if !ingredient.match_item(slot.item) {
-                        matched = false;
-                        break 'outer;
-                    }
-                }
-            }
-            matched.then_some(RecipeResult::simple(
-                result.item_id.clone(),
-                result.count,
-                &[],
-            ))
+                        key.iter()
+                            .find(|(k, _)| *k == current_key)
+                            .is_some_and(|(_, ingredient)| ingredient.match_stack(&slot))
+                    })
+                })
+            };
+            (matches(false) || matches(true)).then(|| dynamic_result(result))
         }
         GenericRecipe::Dynamic(OwnedCraftingRecipe::Shapeless {
             ingredients,
@@ -986,20 +972,23 @@ fn recipe_matches(
                     continue 'next_slot;
                 }
                 for i in 0..ingredients.len() {
-                    if !ingredient_used[i] && ingredients[i].match_item(slot.item) {
+                    if !ingredient_used[i] && ingredients[i].match_stack(&slot) {
                         ingredient_used[i] = true;
                         continue 'next_slot;
                     }
                 }
                 return None;
             }
-            Some(RecipeResult::simple(
-                result.item_id.clone(),
-                result.count,
-                &[],
-            ))
+            Some(dynamic_result(result))
         }
     }
+}
+
+fn dynamic_result(result: &OwnedRecipeResult) -> RecipeResult {
+    result.stack.as_ref().map_or_else(
+        || RecipeResult::simple(result.item_id.clone(), result.count, &[]),
+        |stack| RecipeResult::from_stack(stack.clone(), None),
+    )
 }
 
 #[must_use]
@@ -1031,6 +1020,36 @@ pub fn match_crafting_recipe(
     let input_width = bottom_x + 1 - top_x;
     let input_height = bottom_y + 1 - top_y;
 
+    // The newest first. A plugin's recipe (its result is a full stack) wins over a vanilla one with the same ingredients,
+    // a datapack's does not: its transmutes know nothing of the contents vanilla's keep.
+    let dynamic = provider.map_or_else(Vec::new, RecipeProvider::get_dynamic_recipes);
+    let match_dynamic = |of_plugin: bool| {
+        dynamic.iter().rev().find_map(|recipe| {
+            let DynamicRecipe::Crafting(
+                crafting @ (OwnedCraftingRecipe::Shaped { result, .. }
+                | OwnedCraftingRecipe::Shapeless { result, .. }),
+            ) = recipe
+            else {
+                return None;
+            };
+            if result.stack.is_some() != of_plugin {
+                return None;
+            }
+            recipe_matches(
+                GenericRecipe::Dynamic(crafting),
+                input_height,
+                input_width,
+                top_x,
+                top_y,
+                count,
+                inventory,
+            )
+        })
+    };
+    if let Some(result) = match_dynamic(true) {
+        return Some(result);
+    }
+
     for recipe in RECIPES_CRAFTING {
         if let Some(result) = recipe_matches(
             GenericRecipe::Vanilla(recipe),
@@ -1045,26 +1064,7 @@ pub fn match_crafting_recipe(
         }
     }
 
-    if let Some(provider) = provider {
-        let dynamic = provider.get_dynamic_recipes();
-        for recipe in &dynamic {
-            if let DynamicRecipe::Crafting(crafting) = recipe
-                && let Some(result) = recipe_matches(
-                    GenericRecipe::Dynamic(crafting),
-                    input_height,
-                    input_width,
-                    top_x,
-                    top_y,
-                    count,
-                    inventory,
-                )
-            {
-                return Some(result);
-            }
-        }
-    }
-
-    None
+    match_dynamic(false)
 }
 
 impl ResultSlot {

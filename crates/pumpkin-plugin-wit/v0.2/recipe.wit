@@ -65,6 +65,24 @@ interface recipe {
         category: option<recipe-category>,
     }
 
+    /// The items one grid cell accepts.
+    record recipe-choice {
+        /// The accepted items. Empty for a cell that stays empty.
+        stacks: list<item-stack>,
+        /// Whether the components have to match too, not only the item type.
+        exact: bool,
+    }
+
+    /// Represents a crafting recipe given by item stacks.
+    record crafting-recipe {
+        /// The number of cells in a row, or 0 for a shapeless recipe.
+        width: u32,
+        /// The cells, row by row, or the ingredients of a shapeless recipe.
+        ingredients: list<recipe-choice>,
+        /// The resulting item stack, components included.
+        output: item-stack,
+    }
+
     /// Types of cooking stations.
     enum cooking-type {
         smelting,
@@ -83,6 +101,14 @@ interface recipe {
 
         /// Registers a cooking recipe.
         register-cooking: async func(id: string, station-type: cooking-type, recipe: cooking-recipe);
+
+        /// Registers a crafting recipe, replacing the one registered here with the same id.
+        /// It takes precedence over vanilla recipes. Does nothing if there are no ingredients
+        /// or the cells do not fill the rows.
+        register-crafting: async func(id: string, recipe: crafting-recipe);
+
+        /// Removes a recipe registered with `register-crafting`. Returns whether it existed.
+        unregister-crafting: async func(id: string) -> bool;
     }
 }
 

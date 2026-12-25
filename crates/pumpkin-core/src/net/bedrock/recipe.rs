@@ -180,6 +180,10 @@ fn owned_ingredient_options(ingredient: &OwnedRecipeIngredient) -> Vec<ItemDescr
             .iter()
             .filter_map(|identifier| item_descriptor(identifier))
             .fold(Vec::new(), push_unique),
+        OwnedRecipeIngredient::Exact(stacks) => stacks
+            .iter()
+            .filter_map(|stack| item_descriptor(stack.item.registry_key))
+            .fold(Vec::new(), push_unique),
     }
 }
 

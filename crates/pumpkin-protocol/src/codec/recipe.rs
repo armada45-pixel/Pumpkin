@@ -1,6 +1,7 @@
 use pumpkin_data::recipes::RecipeCategoryTypes;
 
 use pumpkin_data::item::Item;
+use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::tag::Taggable;
 
 #[derive(Clone, Debug)]
@@ -8,6 +9,8 @@ pub enum OwnedRecipeIngredient {
     Simple(String),
     Tagged(String),
     OneOf(Vec<String>),
+    /// One of these stacks, components included.
+    Exact(Vec<ItemStack>),
 }
 
 impl OwnedRecipeIngredient {
@@ -23,6 +26,17 @@ impl OwnedRecipeIngredient {
                 let name = format!("minecraft:{}", item.registry_key);
                 ids.contains(&name)
             }
+            Self::Exact(stacks) => stacks.iter().any(|stack| stack.item.id == item.id),
+        }
+    }
+
+    #[must_use]
+    pub fn match_stack(&self, stack: &ItemStack) -> bool {
+        match self {
+            Self::Exact(stacks) => stacks
+                .iter()
+                .any(|wanted| wanted.are_items_and_components_equal(stack)),
+            _ => self.match_item(stack.item),
         }
     }
 }
@@ -31,7 +45,8 @@ impl OwnedRecipeIngredient {
 pub struct OwnedRecipeResult {
     pub item_id: String,
     pub count: u8,
-    // TODO: Add components/enchantments if needed for the display result
+    /// The full result when it has components of its own; `item_id` and `count` describe it too.
+    pub stack: Option<ItemStack>,
 }
 
 #[derive(Clone, Debug)]

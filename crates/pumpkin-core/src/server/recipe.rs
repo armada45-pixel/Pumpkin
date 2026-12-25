@@ -5,6 +5,8 @@ pub use pumpkin_protocol::codec::recipe::DynamicRecipe;
 
 pub struct RecipeManager {
     dynamic_recipes: RwLock<Vec<DynamicRecipe>>,
+    /// Crafting recipes of plugins by id. Kept apart, so a datapack reload does not drop them.
+    plugin_recipes: RwLock<Vec<(String, DynamicRecipe)>>,
 }
 
 impl Default for RecipeManager {
@@ -18,7 +20,29 @@ impl RecipeManager {
     pub const fn new() -> Self {
         Self {
             dynamic_recipes: RwLock::new(Vec::new()),
+            plugin_recipes: RwLock::new(Vec::new()),
         }
+    }
+
+    /// Registers a plugin's recipe, replacing the one it registered with the same id.
+    pub fn set_plugin_recipe(&self, id: String, recipe: DynamicRecipe) {
+        let mut recipes = self
+            .plugin_recipes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        recipes.retain(|(known, _)| *known != id);
+        recipes.push((id, recipe));
+    }
+
+    /// Returns whether a plugin had registered this recipe.
+    pub fn remove_plugin_recipe(&self, id: &str) -> bool {
+        let mut recipes = self
+            .plugin_recipes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = recipes.len();
+        recipes.retain(|(known, _)| known != id);
+        recipes.len() != before
     }
 
     pub fn add_recipe(&self, recipe: DynamicRecipe) {
@@ -54,18 +78,24 @@ impl RecipeManager {
     }
 
     pub fn get_dynamic_recipes_internal(&self) -> Vec<DynamicRecipe> {
-        self.dynamic_recipes
+        let mut recipes = self
+            .dynamic_recipes
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .clone();
+        recipes.extend(
+            self.plugin_recipes
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .map(|(_, recipe)| recipe.clone()),
+        );
+        recipes
     }
 }
 
 impl RecipeProvider for RecipeManager {
     fn get_dynamic_recipes(&self) -> Vec<DynamicRecipe> {
-        self.dynamic_recipes
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.get_dynamic_recipes_internal()
     }
 }
