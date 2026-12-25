@@ -233,6 +233,7 @@ interface command {
     }
 
     resource consumed-args {
+        /// An empty key returns the whole command line as it was typed, without its first slash.
         get-value: func(key: string) -> arg;
     }
 

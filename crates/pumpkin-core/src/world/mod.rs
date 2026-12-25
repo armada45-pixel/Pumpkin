@@ -469,6 +469,7 @@ impl World {
     }
 
     #[must_use]
+    #[expect(clippy::too_many_lines)]
     pub fn load(
         level: Arc<Level>,
         level_info: Arc<ArcSwap<LevelData>>,
@@ -949,7 +950,10 @@ impl World {
         let mut groups: FxHashMap<Vector2<i32>, Vec<NbtCompound>> = FxHashMap::default();
         for entity in entities {
             let base_entity = entity.get_entity();
-            if base_entity.is_removed() || is_saved_as_passenger(entity.as_ref()) {
+            if base_entity.is_removed()
+                || !base_entity.persistent.load(Relaxed)
+                || is_saved_as_passenger(entity.as_ref())
+            {
                 continue;
             }
             let mut nbt = NbtCompound::new();
@@ -5383,6 +5387,22 @@ impl World {
         player.request_teleport(position, yaw, pitch);
 
         target_world.refresh_java_player_for_bedrock(player).await;
+
+        if target_world.uuid != self.uuid
+            && let Some(ref s) = server
+        {
+            s.plugin_manager
+                .fire(
+                    s,
+                    crate::plugin::api::events::player::player_changed_world::PlayerChangedWorldEvent {
+                        player: player.clone(),
+                        from_world: self.clone(),
+                        to_world: target_world,
+                        cancelled: false,
+                    },
+                )
+                .await;
+        }
     }
 
     /// Returns true if enough players are sleeping and we should skip the night.
@@ -6321,6 +6341,7 @@ impl World {
         let base = entity.get_entity();
         let mut event = crate::plugin::api::events::entity::creature_spawn::CreatureSpawnEvent::new(
             base.entity_id,
+            base.entity_uuid,
             base.entity_type.resource_name.to_string(),
             base.pos.load(),
             self.clone(),
@@ -9495,10 +9516,11 @@ pub fn calculate_celestial_angle(time_of_day: i64) -> f32 {
 }
 
 fn saving_vehicle(entity: &dyn EntityBase) -> Option<Arc<dyn EntityBase>> {
-    entity
-        .get_entity()
-        .get_vehicle()
-        .filter(|vehicle| vehicle.get_player().is_none() && !vehicle.get_entity().is_removed())
+    entity.get_entity().get_vehicle().filter(|vehicle| {
+        vehicle.get_player().is_none()
+            && !vehicle.get_entity().is_removed()
+            && vehicle.get_entity().persistent.load(Relaxed)
+    })
 }
 
 fn is_saved_as_passenger(entity: &dyn EntityBase) -> bool {

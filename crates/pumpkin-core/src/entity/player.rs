@@ -1572,7 +1572,10 @@ impl Player {
 
         // A disconnect in the middle of a world change leaves this session in another world's list.
         // `removed` is set first: a change that lists the player after this sweep sees it and undoes that.
-        let worlds = world.server.upgrade().map(|server| server.worlds.load_full());
+        let worlds = world
+            .server
+            .upgrade()
+            .map(|server| server.worlds.load_full());
         for other in worlds.iter().flat_map(|worlds| worlds.iter()) {
             if other.lists_session(self) {
                 warn!(
@@ -7388,16 +7391,6 @@ impl Player {
 
     pub fn on_rename_item(self: &Arc<Self>, packet: &SRenameItem<'_>) {
         self.update_last_action_time();
-
-        let prepare_event =
-            crate::plugin::api::events::inventory::prepare_anvil::PrepareAnvilEvent::new(
-                self.clone(),
-                packet.item_name.to_string(),
-                1,
-            );
-        if let Some(server) = self.world().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, prepare_event);
-        }
 
         let screen_handler_arc = self
             .current_screen_handler

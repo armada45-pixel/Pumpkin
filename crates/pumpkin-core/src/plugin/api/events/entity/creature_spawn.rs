@@ -11,6 +11,9 @@ pub struct CreatureSpawnEvent {
     /// The ID of the spawned creature.
     pub entity_id: i32,
 
+    /// The UUID of the spawned creature.
+    pub entity_uuid: uuid::Uuid,
+
     /// The registry name of the entity type.
     pub entity_type: String,
 
@@ -52,6 +55,7 @@ impl CreatureSpawnEvent {
     #[must_use]
     pub fn new(
         entity_id: i32,
+        entity_uuid: uuid::Uuid,
         entity_type: String,
         position: Vector3<f64>,
         world: Arc<World>,
@@ -60,6 +64,7 @@ impl CreatureSpawnEvent {
     ) -> Self {
         Self {
             entity_id,
+            entity_uuid,
             entity_type,
             position,
             world,

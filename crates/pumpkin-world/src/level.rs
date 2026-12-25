@@ -28,7 +28,7 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     thread,
 };
@@ -181,8 +181,19 @@ impl Level {
         // 26.2 canonical layout: root_folder/dimensions/<namespace>/<name>
         let canonical_dim_folder = root_folder.join("dimensions").join(namespace).join(name);
 
+        // A world a plugin created can be one of Paper's dimension folders (`<world>/dimensions/<namespace>/<key>`),
+        // which holds `region` itself, whatever its dimension type is.
+        // shortcut: a key with a `/` in it is not recognised; compare with the server's world folder if one is needed.
+        let is_dimension_folder = root_folder
+            .ancestors()
+            .nth(2)
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "dimensions");
+
         // Check if canonical 26.2 folder exists, or fall back to pre-26.2 legacy folders
-        let dim_folder = if canonical_dim_folder.exists() {
+        let dim_folder = if is_dimension_folder {
+            root_folder.clone()
+        } else if canonical_dim_folder.exists() {
             canonical_dim_folder
         } else if dimension.minecraft_name == Dimension::OVERWORLD.minecraft_name
             && root_folder.join("region").exists()
@@ -1316,6 +1327,23 @@ mod tests {
             end_level.level_folder.dim_folder,
             root.join("dimensions").join("minecraft").join("the_end")
         );
+    }
+
+    #[tokio::test]
+    async fn paper_dimension_folder_is_opened_in_place() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = LevelConfig::default();
+        let root = temp_dir.path().join("dimensions").join("minecraft");
+
+        for (name, dimension) in [
+            ("the_olymp", Dimension::OVERWORLD),
+            ("world_nether-smp-01", Dimension::THE_NETHER),
+            ("world_the_end-smp-01", Dimension::THE_END),
+        ] {
+            let folder = root.join(name);
+            let level = Level::from_root_folder(&config, folder.clone(), 0, dimension);
+            assert_eq!(level.level_folder.dim_folder, folder);
+        }
     }
 
     #[tokio::test]

@@ -45,7 +45,7 @@ interface context {
         /// Registers a new command.
         ///
         /// * `command`: The command definition.
-        /// * `permission`: The required permission node to execute this command.
+        /// * `permission`: The required permission node to execute this command. Empty: everyone may.
         register-command: async func(command: command, permission: string);
 
         /// Resends the command tree to all currently connected players.

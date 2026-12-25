@@ -439,7 +439,10 @@ impl HostLivingEntity for PluginHostState {
 
     fn set_age(&mut self, this: Resource<WitLivingEntity>, age: i32) -> wasmtime::Result<()> {
         let entity = self.get(&this)?;
-        if let Some(living) = entity.get_living_entity() {
+        if let Some(ageable) = entity.get_mob().and_then(|mob| mob.as_ageable()) {
+            // also shows clients the baby or the adult
+            ageable.set_age(age);
+        } else if let Some(living) = entity.get_living_entity() {
             living
                 .entity
                 .age
@@ -648,10 +651,12 @@ impl HostLivingEntityWithStore<PluginHostState> for HasSelf<PluginHostState> {
             show_icon: effect.show_icon,
             blend: false,
         };
-        if let Some(living) = entity.get_living_entity() {
-            living.add_effect(effect);
-        }
-        Ok(())
+        run_blocking(accessor, move || {
+            if let Some(living) = entity.get_living_entity() {
+                living.add_effect(effect);
+            }
+        })
+        .await
     }
 
     async fn clear_effects(
@@ -659,10 +664,12 @@ impl HostLivingEntityWithStore<PluginHostState> for HasSelf<PluginHostState> {
         this: Resource<WitLivingEntity>,
     ) -> wasmtime::Result<()> {
         let entity = accessor.get_res(&this)?;
-        if let Some(living) = entity.get_living_entity() {
-            living.reset_effects_and_attributes();
-        }
-        Ok(())
+        run_blocking(accessor, move || {
+            if let Some(living) = entity.get_living_entity() {
+                living.reset_effects_and_attributes();
+            }
+        })
+        .await
     }
 
     async fn swing_hand(

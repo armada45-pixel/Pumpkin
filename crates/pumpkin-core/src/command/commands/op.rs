@@ -29,25 +29,37 @@ impl CommandExecutor for OpCommandExecutor {
         let server = context.server();
         let profiles = GameProfileArgumentType::get(context, ARG_TARGETS)?;
 
-        let mut config = server.data.operator_config.write().unwrap();
-        let mut successes: i32 = 0;
         let new_level = server.basic_config.op_permission_level;
 
-        for profile in profiles {
-            let maybe_existing_entry = config.ops.iter_mut().find(|o| o.uuid == profile.id);
+        let opped = {
+            let mut config = server.data.operator_config.write().unwrap();
+            let mut opped = Vec::new();
+            for profile in profiles {
+                if let Some(op) = config.ops.iter_mut().find(|o| o.uuid == profile.id) {
+                    if op.level == new_level {
+                        continue;
+                    }
 
-            if let Some(op) = maybe_existing_entry {
-                if op.level == new_level {
-                    continue;
+                    op.level = new_level;
+                    op.name.clone_from(&profile.name);
+                } else {
+                    let op_entry = Op::new(profile.id, profile.name.clone(), new_level, false);
+                    config.ops.push(op_entry);
                 }
-
-                op.level = new_level;
-                op.name.clone_from(&profile.name);
-            } else {
-                let op_entry = Op::new(profile.id, profile.name.clone(), new_level, false);
-                config.ops.push(op_entry);
+                opped.push(profile);
             }
+            if !opped.is_empty() {
+                config.save();
+            }
+            opped
+        };
 
+        if opped.is_empty() {
+            return Err(ALREADY_OP_ERROR_TYPE.create_without_context());
+        }
+
+        // The op list lock is released: this fires permission events, and a plugin may read the op list in them.
+        for profile in &opped {
             if let Some(player) = server.get_player_by_uuid(profile.id) {
                 let command_dispatcher = server.command_dispatcher.load();
                 player.set_permission_lvl(server, new_level, &command_dispatcher);
@@ -61,19 +73,9 @@ impl CommandExecutor for OpCommandExecutor {
                 ),
                 true,
             );
-
-            successes += 1;
         }
 
-        if successes > 0 {
-            config.save();
-        }
-
-        if successes == 0 {
-            Err(ALREADY_OP_ERROR_TYPE.create_without_context())
-        } else {
-            Ok(successes)
-        }
+        Ok(opped.len() as i32)
     }
 }
 

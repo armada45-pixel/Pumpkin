@@ -578,29 +578,34 @@ impl Server {
         self.create_world_with_seed(name, dimension, None)
     }
 
+    #[expect(clippy::needless_pass_by_value)] // like `create_world`
     pub fn create_world_with_seed(
         self: &Arc<Self>,
         name: String,
         dimension: Dimension,
         seed: Option<i64>,
     ) -> Arc<World> {
+        let world_path = self.basic_config.get_world_path().join(&name);
+        // `name` can be a path (`dimensions/minecraft/<key>`), of which the world's own name is only the last part.
+        let is_same = |w: &World| {
+            w.get_world_name() == name || w.level.level_folder.root_folder == world_path
+        };
         {
             let worlds = self.worlds.load();
+            // Two levels on one dimension folder would both write its region files, so there the type does not matter.
+            let is_open = |w: &World| {
+                name.starts_with("dimensions/") && w.level.level_folder.dim_folder == world_path
+            };
             let world = worlds
                 .iter()
-                .find(|w| w.get_world_name() == name && w.dimension == dimension)
+                .find(|w| is_open(w) || is_same(w) && w.dimension == dimension)
                 .cloned();
             if let Some(world) = world {
                 return world;
             }
         }
 
-        let has_sibling_dimension = self
-            .worlds
-            .load()
-            .iter()
-            .any(|w| w.get_world_name() == name);
-        let world_path = self.basic_config.get_world_path().join(name);
+        let has_sibling_dimension = self.worlds.load().iter().any(|w| is_same(w));
         let registry = self.block_registry.clone();
         let l_info = self.level_info.clone();
         let weak = Arc::downgrade(self);

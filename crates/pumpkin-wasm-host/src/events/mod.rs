@@ -10,7 +10,7 @@ use pumpkin_util::{
 use wasmtime::component::Resource;
 
 use crate::pumpkin::{self, plugin::event::Event as WasmEvent};
-use crate::{plugin::WasmPlugin, state::PluginHostState};
+use crate::{plugin::WasmPlugin, state::PluginHostState, uuid::UuidExt};
 use pumpkin_core::{
     entity::player::Player,
     plugin::{BoxFuture, DynEventHandler, EventPriority, Payload, QueuedEvent},
@@ -129,6 +129,13 @@ macro_rules! impl_event_getter_setter {
         }
     };
 }
+
+type WitItemStack = pumpkin::plugin::item_stack::ItemStack;
+type AnvilItems = (
+    Resource<WitItemStack>,
+    Resource<WitItemStack>,
+    Resource<WitItemStack>,
+);
 
 impl pumpkin::plugin::event::HostEvent for PluginHostState {
     fn drop(&mut self, rep: Resource<WasmEvent>) -> wasmtime::Result<()> {
@@ -495,6 +502,28 @@ impl pumpkin::plugin::event::HostEvent for PluginHostState {
         get_entity_pickup_item,
         set_entity_pickup_item
     );
+
+    fn get_picked_up_item(
+        &mut self,
+        event: Resource<WasmEvent>,
+    ) -> wasmtime::Result<Result<pumpkin::plugin::event::PickedUpItem, ()>> {
+        let item = self
+            .get(&event)?
+            .as_ref()
+            .and_then(|handle| {
+                handle.read::<pumpkin_core::plugin::events::entity::EntityPickupItemEvent>()
+            })
+            .and_then(|event| event.item.clone());
+        let Some(item) = item else {
+            return Ok(Err(()));
+        };
+        Ok(Ok(pumpkin::plugin::event::PickedUpItem {
+            entity_id: item.entity_id,
+            entity_uuid: pumpkin::plugin::uuid::Uuid::to_wit(&item.entity_uuid),
+            position: to_wasm_position(item.position),
+            stack: self.add(Arc::new(tokio::sync::Mutex::new(item.stack)))?,
+        }))
+    }
     impl_event_getter_setter!(
         pumpkin_core::plugin::events::entity::EntityPortalEvent,
         get_entity_portal,
@@ -800,6 +829,42 @@ impl pumpkin::plugin::event::HostEvent for PluginHostState {
         get_prepare_anvil,
         set_prepare_anvil
     );
+
+    fn get_prepare_anvil_items(
+        &mut self,
+        event: Resource<WasmEvent>,
+    ) -> wasmtime::Result<Result<AnvilItems, ()>> {
+        let items = self
+            .get(&event)?
+            .as_ref()
+            .and_then(|handle| {
+                handle.read::<pumpkin_core::plugin::events::inventory::PrepareAnvilEvent>()
+            })
+            .map(|event| *event.items.clone());
+        let Some([first, second, result]) = items else {
+            return Ok(Err(()));
+        };
+        Ok(Ok((
+            self.add(Arc::new(tokio::sync::Mutex::new(first)))?,
+            self.add(Arc::new(tokio::sync::Mutex::new(second)))?,
+            self.add(Arc::new(tokio::sync::Mutex::new(result)))?,
+        )))
+    }
+
+    fn set_prepare_anvil_maximum_cost(
+        &mut self,
+        event: Resource<WasmEvent>,
+        cost: u32,
+    ) -> wasmtime::Result<Result<(), ()>> {
+        Ok(self
+            .get_mut(&event)?
+            .as_mut()
+            .and_then(|handle| {
+                handle.write::<pumpkin_core::plugin::events::inventory::PrepareAnvilEvent>()
+            })
+            .map(|event| event.maximum_repair_cost = Some(cost))
+            .ok_or(()))
+    }
     impl_event_getter_setter!(
         pumpkin_core::plugin::events::inventory::PrepareGrindstoneEvent,
         get_prepare_grindstone,
@@ -1040,6 +1105,20 @@ impl pumpkin::plugin::event::HostEvent for PluginHostState {
         get_creature_spawn,
         set_creature_spawn
     );
+
+    fn get_creature_spawn_uuid(
+        &mut self,
+        event: Resource<WasmEvent>,
+    ) -> wasmtime::Result<Result<pumpkin::plugin::uuid::Uuid, ()>> {
+        Ok(self
+            .get(&event)?
+            .as_ref()
+            .and_then(|handle| {
+                handle.read::<pumpkin_core::plugin::events::entity::CreatureSpawnEvent>()
+            })
+            .map(|event| pumpkin::plugin::uuid::Uuid::to_wit(&event.entity_uuid))
+            .ok_or(()))
+    }
     impl_event_getter_setter!(
         pumpkin_core::plugin::events::entity::EnderDragonChangePhaseEvent,
         get_ender_dragon_change_phase,
@@ -1170,6 +1249,20 @@ impl pumpkin::plugin::event::HostEvent for PluginHostState {
         get_projectile_launch,
         set_projectile_launch
     );
+
+    fn get_projectile_launch_type(
+        &mut self,
+        event: Resource<WasmEvent>,
+    ) -> wasmtime::Result<Result<String, ()>> {
+        Ok(self
+            .get(&event)?
+            .as_ref()
+            .and_then(|handle| {
+                handle.read::<pumpkin_core::plugin::events::entity::ProjectileLaunchEvent>()
+            })
+            .map(|event| event.entity_type.resource_name.to_string())
+            .ok_or(()))
+    }
     impl_event_getter_setter!(
         pumpkin_core::plugin::events::entity::SheepDyeWoolEvent,
         get_sheep_dye_wool,

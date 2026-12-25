@@ -28,6 +28,7 @@ use crate::{
     world::to_wasm_block_direction,
 };
 use pumpkin_data::entity::EntityPose as InternalEntityPose;
+use pumpkin_nbt::tag::NbtTag;
 
 impl Host for PluginHostState {}
 impl entity_types::Host for PluginHostState {}
@@ -375,6 +376,19 @@ impl HostEntity for PluginHostState {
     fn set_silent(&mut self, entity: Resource<Entity>, silent: bool) -> wasmtime::Result<()> {
         let entity = self.get(&entity)?;
         entity.get_entity().set_silent(silent);
+        Ok(())
+    }
+
+    fn set_persistent(
+        &mut self,
+        entity: Resource<Entity>,
+        persistent: bool,
+    ) -> wasmtime::Result<()> {
+        let entity = self.get(&entity)?;
+        entity
+            .get_entity()
+            .persistent
+            .store(persistent, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 
@@ -801,6 +815,39 @@ impl HostEntity for PluginHostState {
         let entity = self.get(&this)?;
         let base_entity = entity.get_entity();
         base_entity.remove_custom_data(&namespace, &key);
+        Ok(())
+    }
+
+    fn get_custom_data_compound(
+        &mut self,
+        this: Resource<Entity>,
+        namespace: String,
+    ) -> wasmtime::Result<Option<WitNbtTree>> {
+        let compound = self
+            .get(&this)?
+            .get_entity()
+            .get_custom_data_compound(&namespace);
+        Ok(compound.map(|data| super::common::to_wit_nbt_tree(NbtTag::Compound(data))))
+    }
+
+    fn set_custom_data_compound(
+        &mut self,
+        this: Resource<Entity>,
+        namespace: String,
+        value: Option<WitNbtTree>,
+    ) -> wasmtime::Result<()> {
+        let value = match value {
+            Some(tree) => {
+                match super::common::from_wit_nbt_tree(&tree).map_err(wasmtime::Error::msg)? {
+                    NbtTag::Compound(data) => Some(data),
+                    _ => return Err(wasmtime::Error::msg("custom data is not a compound")),
+                }
+            }
+            None => None,
+        };
+        self.get(&this)?
+            .get_entity()
+            .set_custom_data_compound(&namespace, value);
         Ok(())
     }
 

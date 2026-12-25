@@ -55,7 +55,7 @@ fn load_or_create(file: &Path, data_version: i32) -> Result<Uuid, Box<dyn std::e
 }
 
 /// Minecraft's `UUIDUtil` int-array form: most significant int first.
-fn uuid_to_ints(id: Uuid) -> [i32; 4] {
+const fn uuid_to_ints(id: Uuid) -> [i32; 4] {
     let (msb, lsb) = id.as_u64_pair();
     [
         (msb >> 32) as i32,

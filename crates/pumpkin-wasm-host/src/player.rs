@@ -1,6 +1,7 @@
-use super::{AccessorExt, in_active_context, run_blocking};
+use super::{
+    AccessorExt, RequireServer, in_active_context, queue_event_op, run_blocking, run_event_op,
+};
 use crate::LockIgnorePoison;
-use crate::RequireServer;
 
 use crate::forms::FormsHostStateExt;
 use pumpkin_protocol::bedrock::client::PackIdVersion;
@@ -1702,13 +1703,18 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         pos: pumpkin::plugin::common::BlockPos,
         is_front_text: bool,
     ) -> wasmtime::Result<()> {
-        let player = self.get(&player)?;
-        player.open_sign_editor(
-            pumpkin_util::math::position::BlockPos(pumpkin_util::math::vector3::Vector3::new(
-                pos.x, pos.y, pos.z,
-            )),
-            is_front_text,
-        );
+        let player = self.get(&player)?.clone();
+        let server = self.require_server()?;
+        run_event_op::<
+            pumpkin_core::plugin::api::events::player::player_open_sign::PlayerOpenSignEvent,
+        >(server, move || {
+            player.open_sign_editor(
+                pumpkin_util::math::position::BlockPos(pumpkin_util::math::vector3::Vector3::new(
+                    pos.x, pos.y, pos.z,
+                )),
+                is_front_text,
+            );
+        });
         Ok(())
     }
 
@@ -1717,10 +1723,15 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         player: Resource<Player>,
         velocity: pumpkin::plugin::common::Position,
     ) -> wasmtime::Result<()> {
-        let player = self.get(&player)?;
-        player.set_velocity(pumpkin_util::math::vector3::Vector3::new(
-            velocity.0, velocity.1, velocity.2,
-        ));
+        let player = self.get(&player)?.clone();
+        let server = self.require_server()?;
+        run_event_op::<
+            pumpkin_core::plugin::api::events::player::player_velocity::PlayerVelocityEvent,
+        >(server, move || {
+            player.set_velocity(pumpkin_util::math::vector3::Vector3::new(
+                velocity.0, velocity.1, velocity.2,
+            ));
+        });
         Ok(())
     }
 
@@ -1731,8 +1742,13 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         x: f64,
         z: f64,
     ) -> wasmtime::Result<()> {
-        let player = self.get(&player)?;
-        player.apply_knockback(strength, x, z);
+        let player = self.get(&player)?.clone();
+        let server = self.require_server()?;
+        run_event_op::<
+            pumpkin_core::plugin::api::events::entity::entity_knockback::EntityKnockbackEvent,
+        >(server, move || {
+            player.apply_knockback(strength, x, z);
+        });
         Ok(())
     }
 
@@ -1823,11 +1839,16 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         for link in links {
             converted.push(from_wit_server_link(self, link)?);
         }
-        let protocol_links: Vec<pumpkin_protocol::Link<'_>> = converted
-            .iter()
-            .map(|(label, url)| pumpkin_protocol::Link::new(label.clone(), url))
-            .collect();
-        player.set_server_links(&protocol_links);
+        let server = self.require_server()?;
+        run_event_op::<
+            pumpkin_core::plugin::api::events::player::player_links_send::PlayerLinksSendEvent,
+        >(server, move || {
+            let protocol_links: Vec<pumpkin_protocol::Link<'_>> = converted
+                .iter()
+                .map(|(label, url)| pumpkin_protocol::Link::new(label.clone(), url))
+                .collect();
+            player.set_server_links(&protocol_links);
+        });
         Ok(())
     }
 
@@ -1939,8 +1960,11 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         stat_id: i32,
         amount: i32,
     ) -> wasmtime::Result<()> {
-        let player = self.get(&player)?;
-        player.increment_stat(from_wit_statistic_category(category), stat_id, amount);
+        let player = self.get(&player)?.clone();
+        let server = self.require_server()?;
+        run_event_op::<pumpkin_core::plugin::api::events::player::player_statistic_increment::PlayerStatisticIncrementEvent>(server, move || {
+            player.increment_stat(from_wit_statistic_category(category), stat_id, amount);
+        });
         Ok(())
     }
 
@@ -1970,8 +1994,11 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         stat: WitCustomStatistic,
         amount: i32,
     ) -> wasmtime::Result<()> {
-        let player = self.get(&player)?;
-        player.increment_custom_stat(from_wit_custom_statistic(stat), amount);
+        let player = self.get(&player)?.clone();
+        let server = self.require_server()?;
+        run_event_op::<pumpkin_core::plugin::api::events::player::player_statistic_increment::PlayerStatisticIncrementEvent>(server, move || {
+            player.increment_custom_stat(from_wit_custom_statistic(stat), amount);
+        });
         Ok(())
     }
 
@@ -2483,8 +2510,20 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     }
 
     fn set_health(&mut self, player: Resource<Player>, health: f32) -> wasmtime::Result<()> {
-        let player = self.get(&player)?;
+        let player = self.get(&player)?.clone();
+        let kills = health <= 0.0 && player.living_entity.health.load() > 0.0;
         player.set_health(health);
+        if kills {
+            // The death fires events, drops the items and settles what the respawn keeps. Not through `damage`: that
+            // can be cancelled, and ignores a player who is still loading in.
+            queue_event_op(self.require_server()?, move || {
+                player.living_entity.on_death(
+                    pumpkin_data::damage::DamageType::GENERIC_KILL,
+                    None,
+                    None,
+                );
+            });
+        }
         Ok(())
     }
 
@@ -2948,10 +2987,15 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         player: Resource<Player>,
         pos: pumpkin::plugin::world::BlockPos,
     ) -> wasmtime::Result<()> {
-        let player = self.get(&player)?;
-        player.sleep(pumpkin_util::math::position::BlockPos::new(
-            pos.x, pos.y, pos.z,
-        ));
+        let player = self.get(&player)?.clone();
+        let server = self.require_server()?;
+        run_event_op::<
+            pumpkin_core::plugin::api::events::entity::entity_pose_change::EntityPoseChangeEvent,
+        >(server, move || {
+            player.sleep(pumpkin_util::math::position::BlockPos::new(
+                pos.x, pos.y, pos.z,
+            ));
+        });
         Ok(())
     }
 
@@ -3180,10 +3224,13 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
             ))
         })?;
 
-        let command_str = command.strip_prefix('/').unwrap_or(&command);
-        let dispatcher = server.command_dispatcher.load();
-        let source = player.get_command_source(&server);
-        dispatcher.handle_command(&source, command_str);
+        run_blocking(accessor, move || {
+            let command_str = command.strip_prefix('/').unwrap_or(&command);
+            let dispatcher = server.command_dispatcher.load();
+            let source = player.get_command_source(&server);
+            dispatcher.handle_command(&source, command_str);
+        })
+        .await?;
         Ok(true)
     }
 
@@ -3200,25 +3247,27 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
             ))
         })?;
 
-        if let Some(command) = message.strip_prefix('/') {
-            let dispatcher = server.command_dispatcher.load();
-            let source = player.get_command_source(&server);
-            dispatcher.handle_command(&source, command);
-        } else {
-            let config = &server.advanced_config;
-            let decorated = pumpkin_util::text::TextComponent::chat_decorated(
-                &config.chat.format,
-                &player.gameprofile.name,
-                &message,
-            );
-            server.broadcast_message(
-                &decorated,
-                &pumpkin_util::text::TextComponent::text(player.gameprofile.name.clone()),
-                0,
-                None,
-            );
-        }
-        Ok(())
+        run_blocking(accessor, move || {
+            if let Some(command) = message.strip_prefix('/') {
+                let dispatcher = server.command_dispatcher.load();
+                let source = player.get_command_source(&server);
+                dispatcher.handle_command(&source, command);
+            } else {
+                let config = &server.advanced_config;
+                let decorated = pumpkin_util::text::TextComponent::chat_decorated(
+                    &config.chat.format,
+                    &player.gameprofile.name,
+                    &message,
+                );
+                server.broadcast_message(
+                    &decorated,
+                    &pumpkin_util::text::TextComponent::text(player.gameprofile.name.clone()),
+                    0,
+                    None,
+                );
+            }
+        })
+        .await
     }
 
     async fn send_equipment_change(

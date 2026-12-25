@@ -99,7 +99,16 @@ impl Slot for AnvilResultSlot {
     }
 }
 
+/// Called with the cost, the rename text, both inputs and the result, and the current maximum cost every time a
+/// priced result is computed; returns the maximum cost to use.
+pub type AnvilPrepareHook = Arc<dyn Fn(i32, &str, [ItemStack; 3], i32) -> i32 + Send + Sync>;
+
+/// Vanilla "Too Expensive!" limit.
+const DEFAULT_MAX_REPAIR_COST: i32 = 40;
+
 pub struct AnvilScreenHandler {
+    pub max_repair_cost: i32,
+    pub prepare_hook: Option<AnvilPrepareHook>,
     pub inventory: Arc<dyn Inventory>,
     behaviour: ScreenHandlerBehaviour,
     pub item_name: Option<String>,
@@ -199,6 +208,8 @@ impl AnvilScreenHandler {
         let only_renaming = Arc::new(AtomicBool::new(false));
 
         let mut handler = Self {
+            max_repair_cost: DEFAULT_MAX_REPAIR_COST,
+            prepare_hook: None,
             inventory: inventory.clone(),
             behaviour: ScreenHandlerBehaviour::new(sync_id, Some(WindowType::Anvil)),
             item_name: None,
@@ -429,16 +440,26 @@ impl AnvilScreenHandler {
             self.set_repair_cost(final_price);
             if price <= 0 {
                 result = ItemStack::EMPTY.clone();
+            } else if let Some(hook) = self.prepare_hook.clone() {
+                self.max_repair_cost = hook(
+                    final_price,
+                    self.item_name.as_deref().unwrap_or(""),
+                    [input, addition.clone(), result.clone()],
+                    self.max_repair_cost,
+                )
+                .max(1);
             }
 
             if naming_cost == price && naming_cost > 0 {
-                if self.repair_cost.load(Ordering::Relaxed) >= 40 {
-                    self.set_repair_cost(39);
+                if self.repair_cost.load(Ordering::Relaxed) >= self.max_repair_cost {
+                    self.set_repair_cost(self.max_repair_cost - 1);
                 }
                 self.only_renaming.store(true, Ordering::Relaxed);
             }
 
-            if self.repair_cost.load(Ordering::Relaxed) >= 40 && !has_infinite_materials {
+            if self.repair_cost.load(Ordering::Relaxed) >= self.max_repair_cost
+                && !has_infinite_materials
+            {
                 result = ItemStack::EMPTY.clone();
             }
 

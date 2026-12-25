@@ -600,6 +600,14 @@ interface event {
         cancelled: bool
     }
 
+    /// The item entity an entity picks up.
+    record picked-up-item {
+        entity-id: s32,
+        entity-uuid: uuid,
+        position: position,
+        stack: item-stack
+    }
+
     record entity-portal-event {
         entity-id: s32,
         portal-pos: block-pos,
@@ -2542,6 +2550,8 @@ interface event {
 
         get-entity-pickup-item: func() -> result<entity-pickup-item-event>;
         set-entity-pickup-item: func(data: entity-pickup-item-event) -> result;
+        /// The item entity of an entity-pickup-item event. An error for XP orbs, arrows and tridents.
+        get-picked-up-item: func() -> result<picked-up-item>;
 
         get-entity-portal: func() -> result<entity-portal-event>;
         set-entity-portal: func(data: entity-portal-event) -> result;
@@ -2725,6 +2735,10 @@ interface event {
 
         get-prepare-anvil: func() -> result<prepare-anvil-event>;
         set-prepare-anvil: func(data: prepare-anvil-event) -> result;
+        /// The first input, the second input and the result of a prepare-anvil event.
+        get-prepare-anvil-items: func() -> result<tuple<item-stack, item-stack, item-stack>>;
+        /// The cost from which the anvil says "Too Expensive!" (vanilla 40).
+        set-prepare-anvil-maximum-cost: func(cost: u32) -> result;
 
         get-prepare-grindstone: func() -> result<prepare-grindstone-event>;
         set-prepare-grindstone: func(data: prepare-grindstone-event) -> result;
@@ -2869,6 +2883,8 @@ interface event {
 
         get-creature-spawn: func() -> result<creature-spawn-event>;
         set-creature-spawn: func(data: creature-spawn-event) -> result;
+        /// The UUID of the creature: no world holds it yet while the event runs.
+        get-creature-spawn-uuid: func() -> result<uuid>;
 
         get-ender-dragon-change-phase: func() -> result<ender-dragon-change-phase-event>;
         set-ender-dragon-change-phase: func(data: ender-dragon-change-phase-event) -> result;
@@ -2947,6 +2963,8 @@ interface event {
 
         get-projectile-launch: func() -> result<projectile-launch-event>;
         set-projectile-launch: func(data: projectile-launch-event) -> result;
+        /// The registry name of the projectile's entity type, without a namespace.
+        get-projectile-launch-type: func() -> result<string>;
 
         get-sheep-dye-wool: func() -> result<sheep-dye-wool-event>;
         set-sheep-dye-wool: func(data: sheep-dye-wool-event) -> result;

@@ -1747,6 +1747,8 @@ pub struct Entity {
     pub silent: AtomicBool,
     pub air_supply: AtomicI32,
     pub has_no_gravity: AtomicBool,
+    /// False when a plugin marked the entity non-persistent: it is not written to the world save.
+    pub persistent: AtomicBool,
     /// Scoreboard tags attached to this entity, managed with `/tag`.
     /// Vanilla allows at most [`MAX_SCOREBOARD_TAGS`] tags per entity.
     pub scoreboard_tags: std::sync::Mutex<HashSet<String>>,
@@ -2038,6 +2040,7 @@ impl Entity {
             silent: AtomicBool::new(false),
             air_supply: AtomicI32::new(breath::MAX_AIR),
             has_no_gravity: AtomicBool::new(false),
+            persistent: AtomicBool::new(true),
             scoreboard_tags: std::sync::Mutex::new(HashSet::new()),
             no_physics: AtomicBool::new(false),
             first_tick: AtomicBool::new(true),
@@ -6471,7 +6474,9 @@ impl Entity {
         let passengers: Vec<NbtTag> = passengers
             .iter()
             .filter(|passenger| {
-                passenger.get_player().is_none() && !passenger.get_entity().is_removed()
+                passenger.get_player().is_none()
+                    && !passenger.get_entity().is_removed()
+                    && passenger.get_entity().persistent.load(Ordering::Relaxed)
             })
             .map(|passenger| {
                 let mut tag = NbtCompound::new();
@@ -6861,6 +6866,31 @@ impl Entity {
 
     pub fn has_custom_data(&self, namespace: &str, key: &str) -> bool {
         self.get_custom_data(namespace, key).is_some()
+    }
+
+    /// Every value of a namespace, or all custom data for an empty one.
+    pub fn get_custom_data_compound(&self, namespace: &str) -> Option<NbtCompound> {
+        let custom_data = self
+            .custom_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if namespace.is_empty() {
+            return (!custom_data.is_empty()).then(|| custom_data.clone());
+        }
+        custom_data.get_compound(namespace).cloned()
+    }
+
+    pub fn set_custom_data_compound(&self, namespace: &str, value: Option<NbtCompound>) {
+        let mut custom_data = self
+            .custom_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match value {
+            Some(value) => custom_data.put_compound(namespace, value),
+            None => {
+                custom_data.child_tags.remove(namespace);
+            }
+        }
     }
 }
 

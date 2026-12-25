@@ -70,6 +70,7 @@ pub enum OwnedArg {
 #[must_use]
 pub fn build_consumed_args_from_context(context: &CommandContext) -> HashMap<String, OwnedArg> {
     let mut map = HashMap::new();
+    map.insert(String::new(), OwnedArg::Simple(context.input.clone()));
     for (name, parsed) in &context.arguments {
         let res = &parsed.result;
         if let Some(&b) = res.downcast_ref::<bool>() {

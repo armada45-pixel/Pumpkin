@@ -160,6 +160,18 @@ impl ItemEntity {
         }
     }
 
+    pub(crate) fn picked_up(
+        &self,
+        stack: ItemStack,
+    ) -> crate::plugin::api::events::entity::entity_pickup_item::PickedUpItem {
+        crate::plugin::api::events::entity::entity_pickup_item::PickedUpItem {
+            entity_id: self.entity.entity_id,
+            entity_uuid: self.entity.entity_uuid,
+            position: self.entity.pos.load(),
+            stack,
+        }
+    }
+
     pub const fn get_item_stack(&self) -> &Mutex<ItemStack> {
         &self.item_stack
     }
@@ -802,7 +814,7 @@ impl EntityBase for ItemEntity {
         }
 
         // No event while the pickup cannot happen, this runs every tick of contact.
-        let (item_name, count) = {
+        let stack = {
             let stack = self
                 .item_stack
                 .lock()
@@ -811,13 +823,14 @@ impl EntityBase for ItemEntity {
             {
                 return;
             }
-            (stack.item.registry_key.to_string(), stack.item_count)
+            stack.clone()
         };
         if self.entity.world.load().cancelled_by_plugin(|| {
             crate::plugin::api::events::entity::entity_pickup_item::EntityPickupItemEvent::new(
                 player.entity_id(),
-                item_name,
-                count,
+                stack.item.registry_key.to_string(),
+                stack.item_count,
+                Some(self.picked_up(stack)),
             )
         }) {
             return;

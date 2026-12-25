@@ -270,6 +270,7 @@ impl Context {
         permission: P,
     ) {
         let permission = permission.into();
+        let open_to_all = permission.is_empty();
 
         let full_permission_node = if permission.contains(':') {
             permission
@@ -279,12 +280,14 @@ impl Context {
 
         let mut node = node.into();
         node.meta.source = Some(self.metadata.name.clone());
-        node.owned
-            .requirements
-            .0
-            .push(crate::command::node::Requirement(Arc::new(move |source| {
-                source.has_permission(&full_permission_node)
-            })));
+        if !open_to_all {
+            node.owned
+                .requirements
+                .0
+                .push(crate::command::node::Requirement(Arc::new(move |source| {
+                    source.has_permission(&full_permission_node)
+                })));
+        }
 
         self.server.command_dispatcher.rcu(|dispatcher| {
             // Checked per attempt: an rcu that lost to the sweep sees the flag on retry

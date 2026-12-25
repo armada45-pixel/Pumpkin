@@ -460,6 +460,8 @@ interface %world {
 
         is-silent: func() -> bool;
         set-silent: func(silent: bool);
+        /// A non-persistent entity is not written to the world save.
+        set-persistent: func(persistent: bool);
         has-gravity: func() -> bool;
         set-has-gravity: func(gravity: bool);
 
@@ -544,6 +546,10 @@ interface %world {
         remove-custom-data: func(namespace: string, key: string);
         /// Returns whether this entity has a namespaced custom data value.
         has-custom-data: func(namespace: string, key: string) -> bool;
+        /// Returns every value of a namespace as one compound. An empty namespace returns all custom data.
+        get-custom-data-compound: func(namespace: string) -> option<nbt-tree>;
+        /// Replaces every value of a namespace, or removes the namespace.
+        set-custom-data-compound: func(namespace: string, value: option<nbt-tree>);
 
         /// Returns this entity as a living-entity if it has health and attributes, or none otherwise.
         as-living: func() -> option<living-entity>;

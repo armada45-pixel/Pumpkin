@@ -6,6 +6,7 @@ mod visibility_evaluator;
 use crate::data::advancement_data::AdvancementManager;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
+use crate::plugin::api::events::player::player_advancement_done::PlayerAdvancementDoneEvent;
 use indexmap::IndexMap;
 use pumpkin_data::advancement_data::{
     AdvancementNode, AdvancementProgressData, AdvancementRequirement, AdvancementReward, Criteria,
@@ -656,12 +657,26 @@ impl PlayerAdvancement {
             return;
         }
 
+        // The award can come from a plugin's own host call, on the task that serves the plugin: a listener would wait
+        // for that task, so it must not be waited for here.
+        if let Some(server) = player.world().server.upgrade()
+            && server
+                .plugin_manager
+                .has_handlers::<PlayerAdvancementDoneEvent>()
+        {
+            let player = player.clone();
+            server
+                .runtime
+                .clone()
+                .spawn_blocking(move || Self::complete_award(&player, advancement));
+        } else {
+            Self::complete_award(player, advancement);
+        }
+    }
+
+    fn complete_award(player: &Arc<Player>, advancement: &'static Advancement) {
         if let Some(server) = player.world().server.upgrade() {
-            let event =
-                crate::plugin::api::events::player::player_advancement_done::PlayerAdvancementDoneEvent::new(
-                    player.clone(),
-                    advancement.id.to_string(),
-                );
+            let event = PlayerAdvancementDoneEvent::new(player.clone(), advancement.id.to_string());
             server.plugin_manager.fire_blocking(&server, event);
         }
         Self::grant_reward(player, advancement.reward);

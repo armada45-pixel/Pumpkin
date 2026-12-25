@@ -1,4 +1,4 @@
-use super::{AccessorExt, in_active_context, run_blocking};
+use super::{AccessorExt, RequireServer, in_active_context, queue_event_op, run_blocking};
 use crate::LockIgnorePoison;
 
 use pumpkin_data::block_properties::NoteblockInstrument as InternalNoteblockInstrument;
@@ -322,6 +322,32 @@ pub trait WorldHostStateExt {
         &mut self,
         block_entity: Arc<dyn pumpkin_core::block::entities::BlockEntity>,
     ) -> wasmtime::Result<Option<BlockEntityType>>;
+}
+
+fn close_screens_at(
+    server: &Arc<pumpkin_core::server::Server>,
+    world: &Arc<pumpkin_core::world::World>,
+    pos: BlockPos,
+) {
+    let viewing = move |player: &Arc<pumpkin_core::entity::player::Player>| {
+        player.open_container_pos.load() == Some(pos)
+    };
+    let viewers: Vec<_> = world
+        .players
+        .load()
+        .iter()
+        .filter(|player| viewing(player))
+        .cloned()
+        .collect();
+    if viewers.is_empty() {
+        return;
+    }
+    // Closing fires the close event and drops the cursor item, which has events of its own.
+    queue_event_op(server, move || {
+        for player in viewers.iter().filter(|player| viewing(player)) {
+            player.close_handled_screen();
+        }
+    });
 }
 
 impl WorldHostStateExt for PluginHostState {
@@ -1516,7 +1542,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
         if current.is_some() {
             // Open screens hold the old block entity's inventory, and clicks
             // there would no longer reach the block.
-            world_ref.close_container_screens_at(&internal_pos);
+            close_screens_at(self.require_server()?, &world_ref, internal_pos);
             world_ref.add_block_entity(block_entity);
             // Like vanilla `BlockEntity.setChanged`, so comparators see the change.
             world_ref.update_neighbour_for_output_signal(
@@ -1530,7 +1556,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
         // Always persist raw caller NBT too: `add_block_entity` skips pending NBT when
         // `chunk_data_nbt()` is `None` (e.g. chests) and otherwise drops save-only fields.
         world_ref.add_block_entity_nbt(internal_pos, &nbt);
-        world_ref.close_container_screens_at(&internal_pos);
+        close_screens_at(self.require_server()?, &world_ref, internal_pos);
         Ok(Ok(()))
     }
 
@@ -1705,7 +1731,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
         let world_res = self.get(&world)?;
         let internal_pos = BlockPos::new(pos.x, pos.y, pos.z);
         world_res.remove_block_entity(&internal_pos);
-        world_res.close_container_screens_at(&internal_pos);
+        close_screens_at(self.require_server()?, world_res, internal_pos);
         Ok(())
     }
 

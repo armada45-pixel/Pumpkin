@@ -668,6 +668,51 @@ pub(crate) async fn run_blocking<R: Send + 'static>(
         .await
 }
 
+/// Runs an operation of a synchronous host function that fires `E`.
+///
+/// Such a function runs on the task that serves the plugin's store. If a plugin listens to `E`, waiting there for the
+/// listener would hang every plugin, so the operation then runs on its own thread, in call order, after this returns.
+pub(crate) fn run_event_op<E: pumpkin_core::plugin::Payload + 'static>(
+    server: &std::sync::Arc<pumpkin_core::server::Server>,
+    operation: impl FnOnce() + Send + 'static,
+) {
+    if server.plugin_manager.has_handlers::<E>() {
+        queue_event_op(server, operation);
+    } else {
+        operation();
+    }
+}
+
+/// Like [`run_event_op`], for an operation that can fire several kinds of events: always on the queue thread.
+pub(crate) fn queue_event_op(
+    server: &std::sync::Arc<pumpkin_core::server::Server>,
+    operation: impl FnOnce() + Send + 'static,
+) {
+    type Operation = Box<dyn FnOnce() + Send>;
+    static QUEUE: std::sync::LazyLock<Option<std::sync::mpsc::Sender<Operation>>> =
+        std::sync::LazyLock::new(|| {
+            let (sender, receiver) = std::sync::mpsc::channel::<Operation>();
+            std::thread::Builder::new()
+                .name("plugin-event-ops".to_owned())
+                .spawn(move || {
+                    for operation in receiver {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation));
+                    }
+                })
+                .ok()
+                .map(|_| sender)
+        });
+
+    let runtime = server.runtime.clone();
+    let operation = move || {
+        let _runtime = runtime.enter();
+        operation();
+    };
+    if let Some(queue) = QUEUE.as_ref() {
+        let _ = queue.send(Box::new(operation));
+    }
+}
+
 /// Awaits host work with the active guest call's chain and root admission
 ///
 /// Use this when the operation can call back into plugins so callbacks stay in the same chain

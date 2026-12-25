@@ -4,6 +4,8 @@ use crate::block::{
     BlockBehaviour, GetScreenHandlerFactoryArgs, GetStateForNeighborUpdateArgs, NormalUseArgs,
     OnPlaceArgs, OnScheduledTickArgs, PathComputationType, PlacedArgs,
 };
+use crate::entity::player::Player;
+use crate::plugin::api::events::inventory::prepare_anvil::PrepareAnvilEvent;
 
 use pumpkin_data::block_properties::WallTorchLikeProperties;
 use pumpkin_data::translation;
@@ -107,10 +109,29 @@ impl ScreenHandlerFactory for AnvilScreenFactory {
         &self,
         sync_id: u8,
         player_inventory: &Arc<PlayerInventory>,
-        _player: &dyn InventoryPlayer,
+        player: &dyn InventoryPlayer,
     ) -> Option<SharedScreenHandler> {
         let inventory = Arc::new(SimpleInventory::new(3));
-        let handler = AnvilScreenHandler::new(sync_id, player_inventory, inventory);
+        let mut handler = AnvilScreenHandler::new(sync_id, player_inventory, inventory);
+        if let Some(player) = player.as_any().downcast_ref::<Player>() {
+            let uuid = player.gameprofile.id;
+            let server = player.world().server.clone();
+            handler.prepare_hook = Some(Arc::new(move |cost, name, items, max| {
+                let Some(server) = server.upgrade() else {
+                    return max;
+                };
+                let Some(player) = server.get_player_by_uuid(uuid) else {
+                    return max;
+                };
+                let event = server.plugin_manager.fire_blocking(
+                    &server,
+                    PrepareAnvilEvent::new(player, name.to_string(), cost.max(0) as u32, items),
+                );
+                event
+                    .maximum_repair_cost
+                    .map_or(max, |cost| cost.min(i32::MAX as u32) as i32)
+            }));
+        }
         let concrete_arc = Arc::new(Mutex::new(handler));
 
         Some(concrete_arc as SharedScreenHandler)

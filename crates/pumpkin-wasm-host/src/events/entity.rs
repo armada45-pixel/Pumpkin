@@ -482,11 +482,19 @@ impl ToFromWasmEvent
         }
     }
 
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.entity_id = data.entity_id;
+        self.item_name = data.item_name;
+        self.count = data.count;
+        self.cancelled = data.cancelled;
+    }
+
     fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
         Self {
             entity_id: data.entity_id,
             item_name: data.item_name,
             count: data.count,
+            item: None,
             cancelled: data.cancelled,
         }
     }
@@ -748,6 +756,7 @@ impl ToFromWasmEvent for CreatureSpawnEvent {
     fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
         Self {
             entity_id: data.entity_id,
+            entity_uuid: uuid::Uuid::nil(),
             entity_type: data.entity_type,
             position: from_wasm_position(data.position),
             world: consume_world(state, &data.target_world),
@@ -1463,6 +1472,7 @@ impl ToFromWasmEvent for ProjectileLaunchEvent {
     fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
         Self {
             entity_id: data.entity_id,
+            entity_type: &pumpkin_data::entity::EntityType::ARROW,
             shooter_id: data.shooter_id,
             cancelled: data.cancelled,
         }
